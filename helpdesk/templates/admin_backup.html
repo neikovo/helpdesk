@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Бекъп") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<h1>{{ _("Бекъп на базата данни") }}</h1>
+{% if folder_error %}<div class="flash error">{{ _("Папката за бекъп не е достъпна: {err}").format(err=folder_error) }}</div>{% endif %}
+{% if last_error %}<div class="flash error">{{ _("Последният автоматичен бекъп не успя: {err}").format(err=last_error) }}</div>{% endif %}
+<div class="row">
+<div class="grow">
+  <div class="panel" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+    <div>
+      <b>{{ _("Папка") }}:</b> <code>{{ folder }}</code><br>
+      <span class="small muted">{% if b.enabled %}{{ _("Автоматичен бекъп всеки ден в {t}, пазят се последните {n}.").format(t=b.time, n=b.keep) }}
+        {% if last_auto %} {{ _("Последен: {d}.").format(d=last_auto) }}{% endif %}{% else %}{{ _("Автоматичният бекъп е изключен.") }}{% endif %}</span>
+    </div>
+    <form method="post" action="/admin/backup/run" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn">{{ _("Направи бекъп сега") }}</button>
+    </form>
+  </div>
+
+  <div class="panel" style="padding:0">
+  <table>
+    <thead><tr><th>{{ _("Бекъп") }}</th><th>{{ _("Вид") }}</th><th>{{ _("Съдържа") }}</th><th>{{ _("Размер") }}</th><th></th></tr></thead>
+    <tbody>
+    {% set kinds = {'manual': _('ръчен'), 'auto': _('автоматичен'), 'before-restore': _('преди възстановяване'), 'uploaded': _('качен')} %}
+    {% for x in backups %}
+      {% set m = x.manifest %}
+      <tr>
+        <td><b>{{ fmt_dt(x.created) }}</b><div class="small muted">{{ x.name }}</div></td>
+        <td class="small">{{ kinds.get(x.kind, x.kind) }}</td>
+        <td class="small">{% if m.counts %}{{ _("{t} заявки, {u} потребители, {f} файла").format(t=m.counts.tickets, u=m.counts.users, f=m.uploads) }}{% else %}—{% endif %}</td>
+        <td class="small">{{ '%.1f'|format(x.size / 1048576) }} MB</td>
+        <td style="white-space:nowrap">
+          <a class="btn small sec" href="/admin/backup/download/{{ x.name }}">{{ _("Изтегли") }}</a>
+          <details style="display:inline-block;vertical-align:top">
+            <summary class="btn small sec" style="list-style:none">{{ _("Възстанови…") }}</summary>
+            <form method="post" action="/admin/backup/restore/{{ x.name }}" class="panel" style="position:absolute;right:40px;width:340px;z-index:5;white-space:normal;box-shadow:0 6px 20px rgba(0,0,0,.12)">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <p class="small" style="margin-top:0">{{ _("Цялата база ще бъде заменена със състоянието от {d}. Всичко след това ще изчезне от системата. Преди това автоматично се прави бекъп на сегашното състояние.").format(d=fmt_dt(x.created)) }}</p>
+              <label style="font-weight:400"><input type="checkbox" name="confirm" value="yes" required> {{ _("Разбирам, възстанови") }}</label>
+              <p style="margin-bottom:0"><button class="btn small" style="background:var(--bad)">{{ _("Възстанови базата") }}</button></p>
+            </form>
+          </details>
+          <form method="post" action="/admin/backup/delete/{{ x.name }}" style="display:inline" onsubmit="return confirm('{{ _('Да изтрия ли този бекъп?') }}')">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button class="btn small sec" title="{{ _('Изтрий') }}">✕</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="empty">{{ _("Още няма бекъпи.") }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+
+<div class="side">
+  <div class="panel">
+    <h2>{{ _("Настройки") }}</h2>
+    <form method="post" action="/admin/backup/settings">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label style="font-weight:400"><input type="checkbox" name="enabled" value="1" {{ 'checked' if b.enabled }}> <b>{{ _("Автоматичен бекъп всеки ден") }}</b></label>
+      <div class="grid2">
+        <div><label>{{ _("Час") }}</label><input type="text" name="time" value="{{ b.time }}" placeholder="02:00" pattern="[0-2][0-9]:[0-5][0-9]"></div>
+        <div><label>{{ _("Пази последните") }}</label><input type="text" name="keep" value="{{ b.keep }}" inputmode="numeric"></div>
+      </div>
+      <label>{{ _("Папка") }}</label>
+      <input type="text" name="folder" value="{{ b.folder }}" placeholder="data/backups">
+      <p class="small muted" style="margin:4px 0 0">{{ _("Празно = data/backups. Може и мрежова папка (UNC път) - най-добре на друг диск или сървър.") }}</p>
+      <label style="font-weight:400"><input type="checkbox" name="include_uploads" value="1" {{ 'checked' if b.include_uploads }}> {{ _("включи прикачените файлове") }}</label>
+      <p><button class="btn small">{{ _("Запази") }}</button></p>
+    </form>
+  </div>
+  <div class="panel">
+    <h2>{{ _("Качи бекъп") }}</h2>
+    <p class="small muted">{{ _("Напр. от друг сървър. Файлът се проверява и се добавя в списъка - нищо не се възстановява автоматично.") }}</p>
+    <form method="post" action="/admin/backup/upload" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="file" name="file" accept=".zip" required>
+      <p><button class="btn small sec">{{ _("Качи") }}</button></p>
+    </form>
+  </div>
+  <p class="small muted">{{ _("Бекъпът съдържа цялата база (вкл. потребители и криптираните пароли за пощата). Пазете папката достъпна само за администратори.") }}</p>
+</div>
+</div>
+{% endblock %}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import smtplib
+import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 
@@ -53,11 +54,7 @@ class Mailer:
         s = self.cfg["smtp"]
         sent = 0
         try:
-            smtp = smtplib.SMTP(s["host"], int(s["port"]), timeout=20)
-            if s.get("starttls"):
-                smtp.starttls()
-            if s.get("username"):
-                smtp.login(s["username"], s["password"])
+            smtp = self._connect()
         except Exception as e:  # noqa: BLE001
             log.warning("SMTP connect failed: %s", e)
             for r in rows:
@@ -65,13 +62,7 @@ class Mailer:
             return 0
         try:
             for r in rows:
-                msg = EmailMessage()
-                msg["From"] = formataddr((s["from_name"], s["from_addr"]))
-                msg["To"] = r["to_addr"]
-                msg["Subject"] = r["subject"]
-                msg["Message-ID"] = make_msgid(domain=s["from_addr"].split("@")[-1])
-                msg["Auto-Submitted"] = "auto-generated"
-                msg.set_content(r["body"])
+                msg = self._message(r["to_addr"], r["subject"], r["body"])
                 try:
                     smtp.send_message(msg)
                     self.db.run("UPDATE outbox SET status='sent', sent_at=?, tries=tries+1 WHERE id=?",
@@ -87,6 +78,54 @@ class Mailer:
             except Exception:  # noqa: BLE001
                 pass
         return sent
+
+    # ---- SMTP connection -------------------------------------------------------------------
+
+    def security(self) -> str:
+        """'ssl' (implicit TLS, port 465) | 'starttls' (port 587) | 'none'."""
+        s = self.cfg["smtp"]
+        sec = (s.get("security") or "").lower()
+        if sec in ("ssl", "starttls", "none"):
+            return sec
+        return "starttls" if s.get("starttls") else "none"
+
+    def _connect(self) -> smtplib.SMTP:
+        s = self.cfg["smtp"]
+        ctx = ssl.create_default_context()
+        if self.security() == "ssl":
+            smtp = smtplib.SMTP_SSL(s["host"], int(s["port"]), timeout=20, context=ctx)
+        else:
+            smtp = smtplib.SMTP(s["host"], int(s["port"]), timeout=20)
+            if self.security() == "starttls":
+                smtp.starttls(context=ctx)
+        if s.get("username"):
+            smtp.login(s["username"], s.get("password") or "")
+        return smtp
+
+    def _message(self, to_addr: str, subject: str, body: str) -> EmailMessage:
+        s = self.cfg["smtp"]
+        msg = EmailMessage()
+        msg["From"] = formataddr((s["from_name"], s["from_addr"]))
+        msg["To"] = to_addr
+        msg["Subject"] = subject
+        msg["Message-ID"] = make_msgid(domain=s["from_addr"].split("@")[-1])
+        msg["Auto-Submitted"] = "auto-generated"
+        msg.set_content(body)
+        return msg
+
+    def send_test(self, to_addr: str) -> None:
+        """Send one mail right now (not through the outbox). Raises on any error."""
+        _ = gettext(self.lang_for(to_addr))
+        smtp = self._connect()
+        try:
+            smtp.send_message(self._message(
+                to_addr, _("Тестово писмо от ИТ Helpdesk"),
+                _("Ако четете това писмо, настройките за изходяща поща работят.")))
+        finally:
+            try:
+                smtp.quit()
+            except Exception:  # noqa: BLE001
+                pass
 
     # ---- templates -------------------------------------------------------------------------
     # Each mail is written in the recipient's language (users.lang, else the system default).

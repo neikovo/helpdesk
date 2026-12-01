@@ -5,7 +5,7 @@
 <div class="row">
 <div class="grow">
   {% if not smtp %}
-  <div class="flash error">{{ _("SMTP е изключен - писмата не се изпращат, а само се пазят тук (вкл. кодовете за вход). Включете [smtp] в config.toml.") }}</div>
+  <div class="flash error">{{ _("SMTP е изключен - писмата не се изпращат, а само се пазят тук (вкл. кодовете за вход).") }} <a href="/admin/settings">{{ _("Включете го от Настройки") }}</a>.</div>
   {% endif %}
   {% set st_cls = {'sent': 'st-resolved', 'stored': 'st-closed', 'pending': 'st-in_progress', 'failed': 'st-waiting'} %}
   {% set st_lbl = {'sent': _('изпратено'), 'stored': _('само записано'), 'pending': _('чака'), 'failed': _('грешка')} %}

@@ -16,6 +16,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
 from .auth import AuthService
+from .backup import BackupError, BackupService
 from .config import Config, load_config
 from .db import Database, iso, now, parse
 from .i18n import LANGS, N_, category_label, fmt_hours, gettext, human_span, norm_lang, sla_name
@@ -23,6 +24,7 @@ from .mail_intake import MailIntake
 from .mailer import Mailer
 from .reports import Reports
 from .security import check_csrf, csrf_token, new_token, token_hash
+from .settings import Settings
 from .tickets import SOURCES, STATUS_LABELS, STATUSES, TicketService, is_staff
 from .workers import Workers
 
@@ -41,6 +43,8 @@ class Services:
         self.cfg = cfg
         self.db = Database(cfg.db_path)
         self.db.init()
+        self.settings = Settings(cfg, self.db)  # web-edited mail/backup settings over config.toml
+        self.backup = BackupService(cfg, self.db, self.settings)
         self.mailer = Mailer(cfg, self.db)
         self.auth = AuthService(cfg, self.db, self.mailer)
         self.tickets = TicketService(cfg, self.db, self.mailer)
@@ -508,6 +512,179 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         res = s.intake.handle_message(await raw.read())
         flash_t(request, "Обработено: {res}", res=res)
         return RedirectResponse("/admin/outbox", 303)
+
+    # ---- settings: mail (task 36) ----------------------------------------------------------
+
+    def int_in(value: str, lo: int, hi: int, default: int) -> int:
+        try:
+            return min(hi, max(lo, int(str(value).strip())))
+        except ValueError:
+            return default
+
+    @app.get("/admin/settings", response_class=HTMLResponse)
+    def admin_settings(request: Request):
+        u = require_admin(request)
+        return render(request, "admin_settings.html", u, smtp=cfg["smtp"], imap=cfg["imap"],
+                      smtp_security=s.mailer.security(),
+                      smtp_has_pw=s.settings.has_secret("smtp", "password"),
+                      imap_has_pw=s.settings.has_secret("imap", "password"))
+
+    @app.post("/admin/settings/smtp")
+    def admin_settings_smtp(request: Request, enabled: str = Form(""), host: str = Form(""), port: str = Form("587"),
+                            security: str = Form("starttls"), username: str = Form(""), password: str = Form(""),
+                            clear_password: str = Form(""), from_addr: str = Form(""), from_name: str = Form(""),
+                            action: str = Form("save"), test_to: str = Form(""),
+                            csrf_t: str = Form(None, alias="csrf")):
+        u = require_admin(request)
+        csrf(request, csrf_t)
+        security = security if security in ("starttls", "ssl", "none") else "starttls"
+        s.settings.save("smtp", {
+            "enabled": bool(enabled), "host": host.strip(), "port": int_in(port, 1, 65535, 587),
+            "security": security, "starttls": security == "starttls", "username": username.strip(),
+            "password": password, "from_addr": from_addr.strip() or cfg["smtp"]["from_addr"],
+            "from_name": from_name.strip() or cfg["smtp"]["from_name"]})
+        if clear_password:
+            s.settings.clear_secret("smtp", "password")
+        if action == "test":
+            to = test_to.strip() or (u["email"] or "")
+            try:
+                s.mailer.send_test(to)
+                flash_t(request, "Настройките са записани. Тестовото писмо е изпратено до {to}.", to=to)
+            except Exception as e:  # noqa: BLE001
+                flash_t(request, "Настройките са записани, но тестовото писмо не тръгна: {err}", "error",
+                        err=str(e)[:300] or type(e).__name__)
+        else:
+            flash(request, "Записано.")
+        return RedirectResponse("/admin/settings#smtp", 303)
+
+    @app.post("/admin/settings/imap")
+    def admin_settings_imap(request: Request, enabled: str = Form(""), host: str = Form(""), port: str = Form("993"),
+                            use_ssl: str = Form(""), username: str = Form(""), password: str = Form(""),
+                            clear_password: str = Form(""), folder: str = Form("INBOX"),
+                            poll_seconds: str = Form("60"), action: str = Form("save"),
+                            csrf_t: str = Form(None, alias="csrf")):
+        require_admin(request)
+        csrf(request, csrf_t)
+        s.settings.save("imap", {
+            "enabled": bool(enabled), "host": host.strip(), "port": int_in(port, 1, 65535, 993),
+            "ssl": bool(use_ssl), "username": username.strip(), "password": password,
+            "folder": folder.strip() or "INBOX", "poll_seconds": int_in(poll_seconds, 15, 3600, 60)})
+        if clear_password:
+            s.settings.clear_secret("imap", "password")
+        if action == "test":
+            try:
+                n = s.intake.test_connection()
+                flash_t(request, "Настройките са записани. Връзката с пощенската кутия е успешна ({n} непрочетени).",
+                        n=n)
+            except Exception as e:  # noqa: BLE001
+                flash_t(request, "Настройките са записани, но връзката не успя: {err}", "error",
+                        err=str(e)[:300] or type(e).__name__)
+        else:
+            flash(request, "Записано.")
+        return RedirectResponse("/admin/settings#imap", 303)
+
+    # ---- backup (task 37) ------------------------------------------------------------------
+
+    @app.get("/admin/backup", response_class=HTMLResponse)
+    def admin_backup(request: Request):
+        u = require_admin(request)
+        try:
+            backups, folder, folder_error = s.backup.list(), s.backup.folder(), ""
+        except OSError as e:
+            backups, folder, folder_error = [], cfg["backup"].get("folder", ""), str(e)
+        return render(request, "admin_backup.html", u, b=cfg["backup"], backups=backups, folder=folder,
+                      folder_error=folder_error, last_auto=s.settings.get_value("backup:last_auto"),
+                      last_error=s.settings.get_value("backup:last_error"))
+
+    @app.post("/admin/backup/settings")
+    def admin_backup_settings(request: Request, enabled: str = Form(""), folder: str = Form(""),
+                              time_: str = Form("02:00", alias="time"), keep: str = Form("14"),
+                              include_uploads: str = Form(""), csrf_t: str = Form(None, alias="csrf")):
+        require_admin(request)
+        csrf(request, csrf_t)
+        import re as _re
+        if not _re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", time_.strip()):
+            flash(request, "Невалиден час - използвайте ЧЧ:ММ, напр. 02:00.", "error")
+            return RedirectResponse("/admin/backup", 303)
+        old = dict(cfg["backup"])
+        s.settings.save("backup", {"enabled": bool(enabled), "folder": folder.strip(), "time": time_.strip(),
+                                   "keep": int_in(keep, 1, 365, 14), "include_uploads": bool(include_uploads)})
+        try:
+            probe = s.backup.folder() / ".write-test"
+            probe.write_text("ok")
+            probe.unlink()
+        except OSError as e:
+            s.settings.save("backup", old)
+            flash_t(request, "Папката не може да се използва: {err}", "error", err=str(e)[:300])
+            return RedirectResponse("/admin/backup", 303)
+        flash(request, "Записано.")
+        return RedirectResponse("/admin/backup", 303)
+
+    @app.post("/admin/backup/run")
+    def admin_backup_run(request: Request, csrf_t: str = Form(None, alias="csrf")):
+        require_admin(request)
+        csrf(request, csrf_t)
+        try:
+            name = s.backup.create("manual")
+            s.backup.prune()
+            flash_t(request, "Бекъпът е готов: {name}", name=name)
+        except Exception as e:  # noqa: BLE001
+            log.exception("manual backup failed")
+            flash_t(request, "Бекъпът не успя: {err}", "error", err=str(e)[:300])
+        return RedirectResponse("/admin/backup", 303)
+
+    @app.get("/admin/backup/download/{name}")
+    def admin_backup_download(request: Request, name: str):
+        require_admin(request)
+        try:
+            return FileResponse(s.backup.path_of(name), media_type="application/zip", filename=name)
+        except BackupError:
+            raise HTTPException(404)
+
+    @app.post("/admin/backup/delete/{name}")
+    def admin_backup_delete(request: Request, name: str, csrf_t: str = Form(None, alias="csrf")):
+        require_admin(request)
+        csrf(request, csrf_t)
+        try:
+            s.backup.delete(name)
+            flash_t(request, "Изтрит: {name}", name=name)
+        except BackupError:
+            raise HTTPException(404)
+        return RedirectResponse("/admin/backup", 303)
+
+    @app.post("/admin/backup/restore/{name}")
+    def admin_backup_restore(request: Request, name: str, confirm: str = Form(""),
+                             csrf_t: str = Form(None, alias="csrf")):
+        me = require_admin(request)
+        csrf(request, csrf_t)
+        if confirm != "yes":
+            flash(request, "Потвърдете, че искате да възстановите базата.", "error")
+            return RedirectResponse("/admin/backup", 303)
+        try:
+            safety = s.backup.restore(name)
+        except BackupError as e:
+            flash_t(request, "Възстановяването не успя: {err}", "error", err=T(request)(str(e)))
+            return RedirectResponse("/admin/backup", 303)
+        log.warning("restore of %s started by %s", name, me["email"] or me["id"])
+        # the restored database may not know this admin (or this session) any more
+        if not s.auth.get_user(me["id"]) or s.auth.get_user(me["id"])["role"] != "admin":
+            request.session.clear()
+            return RedirectResponse("/login", 303)
+        flash_t(request, "Базата е възстановена от {name}. Предишното състояние е запазено като {safety}.",
+                name=name, safety=safety)
+        return RedirectResponse("/admin/backup", 303)
+
+    @app.post("/admin/backup/upload")
+    async def admin_backup_upload(request: Request, file: UploadFile = File(...),
+                                  csrf_t: str = Form(None, alias="csrf")):
+        require_admin(request)
+        csrf(request, csrf_t)
+        try:
+            name = s.backup.add_uploaded(await file.read())
+            flash_t(request, "Файлът е качен като {name}. Може да го възстановите от списъка.", name=name)
+        except BackupError as e:
+            flash_t(request, "Файлът не е валиден бекъп: {err}", "error", err=T(request)(str(e)))
+        return RedirectResponse("/admin/backup", 303)
 
     # ---- desktop agent API -----------------------------------------------------------------
 

@@ -140,15 +140,31 @@ class MailIntake:
                         (msg_id, iso(now())))
         return result
 
+    def _connect(self) -> imaplib.IMAP4:
+        c = self.cfg["imap"]
+        if c["ssl"]:
+            imap = imaplib.IMAP4_SSL(c["host"], int(c["port"]), timeout=20)
+        else:
+            imap = imaplib.IMAP4(c["host"], int(c["port"]), timeout=20)
+        imap.login(c["username"], c.get("password") or "")
+        typ, _ = imap.select(c["folder"])
+        if typ != "OK":
+            imap.logout()
+            raise RuntimeError(f"folder {c['folder']!r} not found")
+        return imap
+
+    def test_connection(self) -> int:
+        """Log in and open the folder without touching any mail. Returns the number of unread mails."""
+        with self._connect() as imap:
+            typ, data = imap.search(None, "UNSEEN")
+            return len(data[0].split()) if typ == "OK" and data and data[0] else 0
+
     def poll(self) -> int:
         c = self.cfg["imap"]
         if not c["enabled"]:
             return 0
         count = 0
-        cls = imaplib.IMAP4_SSL if c["ssl"] else imaplib.IMAP4
-        with cls(c["host"], int(c["port"])) as imap:
-            imap.login(c["username"], c["password"])
-            imap.select(c["folder"])
+        with self._connect() as imap:
             typ, data = imap.search(None, "UNSEEN")
             for num in (data[0].split() if typ == "OK" and data and data[0] else []):
                 typ, msg_data = imap.fetch(num, "(RFC822)")

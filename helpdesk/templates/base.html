@@ -26,6 +26,8 @@
       {% if user.role == 'admin' %}
       <a href="/admin/users" class="{{ 'on' if p == '/admin/users' }}">{{ _("Потребители") }}</a>
       <a href="/admin/outbox" class="{{ 'on' if p == '/admin/outbox' }}">{{ _("Поща") }}</a>
+      <a href="/admin/settings" class="{{ 'on' if p == '/admin/settings' }}">{{ _("Настройки") }}</a>
+      <a href="/admin/backup" class="{{ 'on' if p == '/admin/backup' }}">{{ _("Бекъп") }}</a>
       {% endif %}
     {% else %}
       <a href="/tickets" class="{{ 'on' if p == '/tickets' }}">{{ _("Моите заявки") }}</a>

@@ -126,6 +126,11 @@ CREATE TABLE IF NOT EXISTS outbox (
     sent_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,                     -- section:<name> (JSON) or a plain state value
+    value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS processed_mail (
     message_id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL

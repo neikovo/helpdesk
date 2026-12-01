@@ -58,6 +58,13 @@ DEFAULTS: dict = {
         "poll_seconds": 60,
     },
     "agent": {"enrollment_key": ""},
+    "backup": {
+        "enabled": False,       # scheduled backup
+        "folder": "",           # empty = data/backups
+        "time": "02:00",        # daily, local time
+        "keep": 14,             # how many backups to keep (oldest are deleted)
+        "include_uploads": True,
+    },
     "sla": {
         "P1": {"name": "Критичен", "response_hours": 0.5, "resolve_hours": 4},
         "P2": {"name": "Висок", "response_hours": 2, "resolve_hours": 8},

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Настройки") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<h1>{{ _("Настройки на пощата") }}</h1>
+<p class="muted small" style="margin-top:-8px">{{ _("Записаните тук стойности имат предимство пред config.toml. Паролите се пазят криптирани и не се показват.") }}</p>
+<div class="grid2">
+
+<div class="panel" id="smtp">
+  <h2>{{ _("Изходяща поща (SMTP)") }}</h2>
+  <p class="small muted">{{ _("Известия до потребителите и ИТ, кодове за вход.") }}</p>
+  <form method="post" action="/admin/settings/smtp">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label style="font-weight:400"><input type="checkbox" name="enabled" value="1" {{ 'checked' if smtp.enabled }}> <b>{{ _("Изпращай писма") }}</b></label>
+    <div class="grid3" style="grid-template-columns:2fr 1fr 1.3fr">
+      <div><label>{{ _("Сървър") }}</label><input type="text" name="host" value="{{ smtp.host }}" placeholder="smtp.firma.bg"></div>
+      <div><label>{{ _("Порт") }}</label><input type="text" name="port" value="{{ smtp.port }}" inputmode="numeric"></div>
+      <div><label>{{ _("Защита") }}</label>
+        <select name="security">
+          <option value="starttls" {{ 'selected' if smtp_security == 'starttls' }}>STARTTLS (587)</option>
+          <option value="ssl" {{ 'selected' if smtp_security == 'ssl' }}>SSL/TLS (465)</option>
+          <option value="none" {{ 'selected' if smtp_security == 'none' }}>{{ _("без (25)") }}</option>
+        </select></div>
+    </div>
+    <div class="grid2">
+      <div><label>{{ _("Потребител") }}</label><input type="text" name="username" value="{{ smtp.username }}" autocomplete="off"></div>
+      <div><label>{{ _("Парола") }}</label><input type="password" name="password" autocomplete="new-password"
+             placeholder="{{ _('(запазена - оставете празно)') if smtp_has_pw else '' }}"></div>
+    </div>
+    {% if smtp_has_pw %}<label style="font-weight:400" class="small"><input type="checkbox" name="clear_password" value="1"> {{ _("изтрий запазената парола") }}</label>{% endif %}
+    <div class="grid2">
+      <div><label>{{ _("Подател (имейл)") }}</label><input type="email" name="from_addr" value="{{ smtp.from_addr }}"></div>
+      <div><label>{{ _("Подател (име)") }}</label><input type="text" name="from_name" value="{{ smtp.from_name }}"></div>
+    </div>
+    <label>{{ _("Тестово писмо до") }}</label>
+    <input type="email" name="test_to" value="{{ user.email or '' }}">
+    <p style="display:flex;gap:8px"><button class="btn" name="action" value="save">{{ _("Запази") }}</button>
+      <button class="btn sec" name="action" value="test">{{ _("Запази и изпрати тестово писмо") }}</button></p>
+  </form>
+</div>
+
+<div class="panel" id="imap">
+  <h2>{{ _("Входяща поща (IMAP)") }}</h2>
+  <p class="small muted">{{ _("Новите писма до тази кутия стават заявки, а отговорите с [HD-...] в темата - коментари.") }}</p>
+  <form method="post" action="/admin/settings/imap">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label style="font-weight:400"><input type="checkbox" name="enabled" value="1" {{ 'checked' if imap.enabled }}> <b>{{ _("Проверявай пощенската кутия") }}</b></label>
+    <div class="grid3" style="grid-template-columns:2fr 1fr 1.3fr">
+      <div><label>{{ _("Сървър") }}</label><input type="text" name="host" value="{{ imap.host }}" placeholder="imap.firma.bg"></div>
+      <div><label>{{ _("Порт") }}</label><input type="text" name="port" value="{{ imap.port }}" inputmode="numeric"></div>
+      <div><label>&nbsp;</label><label style="font-weight:400;margin-top:8px"><input type="checkbox" name="use_ssl" value="1" {{ 'checked' if imap.ssl }}> SSL/TLS</label></div>
+    </div>
+    <div class="grid2">
+      <div><label>{{ _("Потребител") }}</label><input type="text" name="username" value="{{ imap.username }}" autocomplete="off"></div>
+      <div><label>{{ _("Парола") }}</label><input type="password" name="password" autocomplete="new-password"
+             placeholder="{{ _('(запазена - оставете празно)') if imap_has_pw else '' }}"></div>
+    </div>
+    {% if imap_has_pw %}<label style="font-weight:400" class="small"><input type="checkbox" name="clear_password" value="1"> {{ _("изтрий запазената парола") }}</label>{% endif %}
+    <div class="grid2">
+      <div><label>{{ _("Папка") }}</label><input type="text" name="folder" value="{{ imap.folder }}"></div>
+      <div><label>{{ _("Проверка на всеки (секунди)") }}</label><input type="text" name="poll_seconds" value="{{ imap.poll_seconds }}" inputmode="numeric"></div>
+    </div>
+    <p class="small muted">{{ _("Тестът само влиза в кутията и брои непрочетените писма - нищо не се обработва и не се маркира.") }}</p>
+    <p style="display:flex;gap:8px"><button class="btn" name="action" value="save">{{ _("Запази") }}</button>
+      <button class="btn sec" name="action" value="test">{{ _("Запази и провери връзката") }}</button></p>
+  </form>
+</div>
+
+</div>
+{% endblock %}

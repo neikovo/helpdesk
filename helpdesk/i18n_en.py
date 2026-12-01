@@ -224,8 +224,108 @@ EN: dict[str, str] = {
 
     # ---- admin: mail
     "Изходяща поща": "Outgoing mail",
-    "SMTP е изключен - писмата не се изпращат, а само се пазят тук (вкл. кодовете за вход). Включете [smtp] в config.toml.":
-        "SMTP is off - mails are not sent, only kept here (including sign-in codes). Enable [smtp] in config.toml.",
+    "SMTP е изключен - писмата не се изпращат, а само се пазят тук (вкл. кодовете за вход).":
+        "SMTP is off - mails are not sent, only kept here (including sign-in codes).",
+    "Включете го от Настройки": "Turn it on in Settings",
+
+    # ---- admin: mail settings (task 36)
+    "Настройки": "Settings",
+    "Настройки на пощата": "Mail settings",
+    "Записаните тук стойности имат предимство пред config.toml. Паролите се пазят криптирани и не се показват.":
+        "Values saved here take precedence over config.toml. Passwords are stored encrypted and never shown.",
+    "Изходяща поща (SMTP)": "Outgoing mail (SMTP)",
+    "Известия до потребителите и ИТ, кодове за вход.": "Notifications to users and IT, sign-in codes.",
+    "Изпращай писма": "Send mails",
+    "Сървър": "Server",
+    "Порт": "Port",
+    "Защита": "Security",
+    "без (25)": "none (25)",
+    "(запазена - оставете празно)": "(saved - leave empty)",
+    "изтрий запазената парола": "delete the saved password",
+    "Подател (имейл)": "Sender (e-mail)",
+    "Подател (име)": "Sender (name)",
+    "Тестово писмо до": "Send a test mail to",
+    "Запази и изпрати тестово писмо": "Save and send a test mail",
+    "Входяща поща (IMAP)": "Incoming mail (IMAP)",
+    "Новите писма до тази кутия стават заявки, а отговорите с [HD-...] в темата - коментари.":
+        "New mails to this mailbox become tickets; replies with [HD-...] in the subject become comments.",
+    "Проверявай пощенската кутия": "Check the mailbox",
+    "Папка": "Folder",
+    "Проверка на всеки (секунди)": "Check every (seconds)",
+    "Тестът само влиза в кутията и брои непрочетените писма - нищо не се обработва и не се маркира.":
+        "The test only signs in and counts unread mails - nothing is processed or marked.",
+    "Запази и провери връзката": "Save and test the connection",
+    "Настройките са записани. Тестовото писмо е изпратено до {to}.":
+        "Settings saved. The test mail was sent to {to}.",
+    "Настройките са записани, но тестовото писмо не тръгна: {err}":
+        "Settings saved, but the test mail could not be sent: {err}",
+    "Настройките са записани. Връзката с пощенската кутия е успешна ({n} непрочетени).":
+        "Settings saved. Connected to the mailbox ({n} unread).",
+    "Настройките са записани, но връзката не успя: {err}": "Settings saved, but the connection failed: {err}",
+    "Тестово писмо от ИТ Helpdesk": "Test mail from IT Helpdesk",
+    "Ако четете това писмо, настройките за изходяща поща работят.":
+        "If you can read this, the outgoing mail settings work.",
+
+    # ---- admin: backup (task 37)
+    "Бекъп": "Backup",
+    "Бекъп на базата данни": "Database backup",
+    "Папката за бекъп не е достъпна: {err}": "The backup folder is not accessible: {err}",
+    "Последният автоматичен бекъп не успя: {err}": "The last automatic backup failed: {err}",
+    "Автоматичен бекъп всеки ден в {t}, пазят се последните {n}.":
+        "Automatic backup every day at {t}, the last {n} are kept.",
+    "Последен: {d}.": "Last: {d}.",
+    "Автоматичният бекъп е изключен.": "Automatic backup is off.",
+    "Направи бекъп сега": "Back up now",
+    "Вид": "Type",
+    "Съдържа": "Contains",
+    "Размер": "Size",
+    "ръчен": "manual",
+    "автоматичен": "automatic",
+    "преди възстановяване": "before restore",
+    "качен": "uploaded",
+    "{t} заявки, {u} потребители, {f} файла": "{t} tickets, {u} users, {f} files",
+    "Изтегли": "Download",
+    "Възстанови…": "Restore…",
+    "Цялата база ще бъде заменена със състоянието от {d}. Всичко след това ще изчезне от системата. Преди това автоматично се прави бекъп на сегашното състояние.":
+        "The whole database will be replaced with its state from {d}. Everything after that will disappear "
+        "from the system. A backup of the current state is made automatically first.",
+    "Разбирам, възстанови": "I understand, restore",
+    "Възстанови базата": "Restore the database",
+    "Да изтрия ли този бекъп?": "Delete this backup?",
+    "Изтрий": "Delete",
+    "Още няма бекъпи.": "No backups yet.",
+    "Автоматичен бекъп всеки ден": "Automatic daily backup",
+    "Час": "Time",
+    "Пази последните": "Keep the last",
+    "Празно = data/backups. Може и мрежова папка (UNC път) - най-добре на друг диск или сървър.":
+        "Empty = data/backups. A network folder (UNC path) works too - best on another disk or server.",
+    "включи прикачените файлове": "include attachments",
+    "Качи бекъп": "Upload a backup",
+    "Напр. от друг сървър. Файлът се проверява и се добавя в списъка - нищо не се възстановява автоматично.":
+        "E.g. from another server. The file is checked and added to the list - nothing is restored automatically.",
+    "Качи": "Upload",
+    "Бекъпът съдържа цялата база (вкл. потребители и криптираните пароли за пощата). Пазете папката достъпна само за администратори.":
+        "A backup contains the whole database (including users and the encrypted mail passwords). "
+        "Keep the folder accessible to administrators only.",
+    "Невалиден час - използвайте ЧЧ:ММ, напр. 02:00.": "Invalid time - use HH:MM, e.g. 02:00.",
+    "Папката не може да се използва: {err}": "The folder cannot be used: {err}",
+    "Бекъпът е готов: {name}": "Backup ready: {name}",
+    "Бекъпът не успя: {err}": "Backup failed: {err}",
+    "Изтрит: {name}": "Deleted: {name}",
+    "Потвърдете, че искате да възстановите базата.": "Please confirm that you want to restore the database.",
+    "Възстановяването не успя: {err}": "Restore failed: {err}",
+    "Базата е възстановена от {name}. Предишното състояние е запазено като {safety}.":
+        "The database was restored from {name}. The previous state was saved as {safety}.",
+    "Файлът е качен като {name}. Може да го възстановите от списъка.":
+        "The file was uploaded as {name}. You can restore it from the list.",
+    "Файлът не е валиден бекъп: {err}": "The file is not a valid backup: {err}",
+    "Невалидно име на бекъп.": "Invalid backup name.",
+    "Няма такъв бекъп.": "No such backup.",
+    "В архива няма helpdesk.db.": "helpdesk.db is missing in the archive.",
+    "Файлът не е zip архив.": "The file is not a zip archive.",
+    "Базата в архива е повредена или не е от ИТ Helpdesk.":
+        "The database in the archive is damaged or not from IT Helpdesk.",
+    "Базата в архива не може да се прочете.": "The database in the archive cannot be read.",
     "изпратено": "sent",
     "само записано": "stored only",
     "чака": "pending",

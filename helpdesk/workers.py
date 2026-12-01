@@ -1,4 +1,4 @@
-"""Background loop: SLA checks, auto-close, mail delivery, IMAP polling."""
+"""Background loop: SLA checks, auto-close, mail delivery, IMAP polling, scheduled backups."""
 from __future__ import annotations
 
 import logging
@@ -31,15 +31,17 @@ class Workers:
 
     def _run(self) -> None:
         last_imap = last_close = 0.0
-        poll = max(15, int(self.s.cfg["imap"]["poll_seconds"]))
         while not self._stop.is_set():
             t = time.monotonic()
             self._safe("sla", self.s.tickets.check_sla)
             self._safe("mail", self.s.mailer.flush)
+            # read every round: the interval can be changed from the settings page
+            poll = max(15, int(self.s.cfg["imap"].get("poll_seconds") or 60))
             if t - last_imap >= poll:
                 self._safe("imap", self.s.intake.poll)
                 last_imap = t
             if t - last_close >= 3600:
                 self._safe("autoclose", self.s.tickets.auto_close)
                 last_close = t
-            self._stop.wait(30)
+            self._safe("backup", self.s.backup.maybe_run_scheduled)
+            self._stop.wait(15)
