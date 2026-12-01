@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Нова заявка - ИТ Helpdesk{% endblock %}
+{% block content %}
+<h1>Нова заявка</h1>
+<form method="post" action="/tickets/new" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="row">
+  <div class="grow panel">
+    <label>Кратко описание на проблема *</label>
+    <input type="text" name="subject" required maxlength="200" placeholder="напр. Не печата принтерът на 2-ри етаж">
+    <label>Подробности</label>
+    <textarea name="description" rows="8" placeholder="Какво се случва, от кога, има ли съобщение за грешка, на кой компютър..."></textarea>
+    <div class="grid2">
+      <div>
+        <label>Категория</label>
+        <select name="category">{% for c in cfg.categories %}<option>{{ c }}</option>{% endfor %}</select>
+      </div>
+      <div>
+        <label>Приоритет</label>
+        <select name="priority">
+          {% for p in cfg.priorities %}
+            {% if is_staff(user) or p != 'P1' %}
+            <option value="{{ p }}" {{ 'selected' if p == 'P3' }}>{{ p }} - {{ cfg.sla[p].name }} (решаване до {{ cfg.sla[p].resolve_hours }} ч)</option>
+            {% endif %}
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <label>Прикачени файлове (снимки на грешката и др.)</label>
+    <input type="file" name="files" multiple>
+    <p><button class="btn">Подай заявката</button></p>
+  </div>
+  {% if is_staff(user) %}
+  <div class="side panel">
+    <h2>Приемане от ИТ</h2>
+    <p class="small muted">За заявки по телефон или на място. Оставете празно, ако заявката е ваша.</p>
+    <label>Канал</label>
+    <select name="source">
+      <option value="phone">Телефон</option>
+      <option value="web">Уеб / лично</option>
+      <option value="email">Имейл</option>
+    </select>
+    <label>Имейл на потребителя</label>
+    <input type="email" name="requester_email" placeholder="ivan.ivanov@firma.bg">
+    <label>Име</label>
+    <input type="text" name="requester_name">
+    <div class="grid2">
+      <div><label>Телефон</label><input type="tel" name="requester_phone"></div>
+      <div><label>Отдел</label><input type="text" name="requester_department"></div>
+    </div>
+    <label>Възложи на</label>
+    <select name="assignee_id">
+      <option value="">— невъзложена —</option>
+      {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if s.id == user.id }}>{{ s.name }}</option>{% endfor %}
+    </select>
+  </div>
+  {% else %}
+    <input type="hidden" name="source" value="web">
+  {% endif %}
+</div>
+</form>
+{% endblock %}

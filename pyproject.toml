@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "helpdesk"
+version = "0.1.0"
+description = "Helpdesk: in-house IT ticketing (web, email, phone, desktop agent) with SLA, AD login and reports"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",
+    "itsdangerous>=2.1",
+    "ldap3>=2.9",
+    "tzdata; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+agent = ["pillow>=10", "pystray>=0.19"]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[project.scripts]
+helpdesk = "helpdesk.cli:main"
+helpdesk-agent = "helpdesk_agent.agent:main"
+
+[tool.setuptools.packages.find]
+include = ["helpdesk*", "helpdesk_agent*"]
+
+[tool.setuptools.package-data]
+helpdesk = ["templates/*", "static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

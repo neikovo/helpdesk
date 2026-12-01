@@ -1,0 +1,79 @@
+# Copy to config.toml and edit. Every section is optional; defaults suit a local trial.
+
+[server]
+host = "127.0.0.1"
+port = 8080
+# Public base URL used in e-mail links.
+base_url = "http://127.0.0.1:8080"
+# Long random string; generated into data/secret.key if empty.
+secret_key = ""
+data_dir = "data"
+# Ticket number prefix: HD-000123
+ticket_prefix = "HD"
+
+[auth]
+# Local e-mail + password accounts.
+allow_password = true
+# One-time login code sent by e-mail (for people without AD or password).
+allow_email_code = true
+# Anyone may register a requester account with an e-mail in these domains (empty = no self-registration).
+self_register_domains = []
+
+[ldap]
+enabled = false
+# ldap://dc01.corp.local  or  ldaps://dc01.corp.local
+server = "ldap://dc01.corp.local"
+# UPN suffix appended to a bare username: user -> user@corp.local
+domain = "corp.local"
+base_dn = "DC=corp,DC=local"
+# Members of this AD group become IT agents (full DN); empty = nobody automatically.
+agent_group_dn = ""
+admin_group_dn = ""
+use_ssl = false
+
+[smtp]
+# When disabled, mails are only stored in the outbox (Admin -> Outbox) - handy for testing.
+enabled = false
+host = "smtp.corp.local"
+port = 587
+starttls = true
+username = ""
+password = ""
+from_addr = "helpdesk@corp.local"
+from_name = "ИТ Helpdesk"
+
+[imap]
+# Poll a mailbox: new mails become tickets, replies with [HD-000123] in the subject become comments.
+enabled = false
+host = "imap.corp.local"
+port = 993
+ssl = true
+username = "helpdesk@corp.local"
+password = ""
+folder = "INBOX"
+poll_seconds = 60
+
+[agent]
+# Desktop agents enrol with this key and then use their own device token.
+enrollment_key = "change-me"
+
+# SLA targets in hours (calendar hours), per priority.
+[sla.P1]
+name = "Критичен"
+response_hours = 0.5
+resolve_hours = 4
+[sla.P2]
+name = "Висок"
+response_hours = 2
+resolve_hours = 8
+[sla.P3]
+name = "Нормален"
+response_hours = 8
+resolve_hours = 40
+[sla.P4]
+name = "Нисък"
+response_hours = 24
+resolve_hours = 120
+
+[categories]
+list = ["Хардуер", "Софтуер", "Мрежа / интернет", "Принтер", "Имейл / Outlook", "Достъп / пароли", "Телефония", "Друго"]

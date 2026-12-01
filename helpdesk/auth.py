@@ -1,0 +1,179 @@
+"""Sign-in: local password, one-time e-mail code, Active Directory (LDAP bind)."""
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+
+from .config import Config
+from .db import Database, iso, now, parse
+from .mailer import Mailer
+from .security import hash_password, new_login_code, token_hash, verify_password
+
+log = logging.getLogger("helpdesk.auth")
+
+CODE_TTL = timedelta(minutes=10)
+CODE_MAX_ATTEMPTS = 5
+
+
+class AuthService:
+    def __init__(self, cfg: Config, db: Database, mailer: Mailer):
+        self.cfg = cfg
+        self.db = db
+        self.mailer = mailer
+
+    # ---- users -----------------------------------------------------------------------------
+
+    def get_user(self, user_id: int):
+        return self.db.one("SELECT * FROM users WHERE id=? AND active=1", (user_id,))
+
+    def find_by_email(self, email: str):
+        return self.db.one("SELECT * FROM users WHERE email=?", (email.strip(),))
+
+    def find_by_username(self, username: str):
+        return self.db.one("SELECT * FROM users WHERE username=?", (username.strip(),))
+
+    def create_user(self, *, name: str, email: str | None = None, username: str | None = None,
+                    role: str = "requester", password: str | None = None, source: str = "local",
+                    department: str = "", phone: str = "") -> int:
+        return self.db.run(
+            "INSERT INTO users (email, username, name, department, phone, role, password_hash, source, created_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?)",
+            (email.strip().lower() if email else None, username or None, name, department, phone, role,
+             hash_password(password) if password else None, source, iso(now())),
+        )
+
+    def get_or_create_by_email(self, email: str, name: str | None = None, source: str = "email"):
+        email = email.strip().lower()
+        u = self.find_by_email(email)
+        if u:
+            return u
+        uid = self.create_user(name=name or email.split("@")[0], email=email, source=source)
+        return self.get_user(uid)
+
+    def set_password(self, user_id: int, password: str) -> None:
+        self.db.run("UPDATE users SET password_hash=? WHERE id=?", (hash_password(password), user_id))
+
+    def touch_login(self, user_id: int) -> None:
+        self.db.run("UPDATE users SET last_login_at=? WHERE id=?", (iso(now()), user_id))
+
+    # ---- password / AD ---------------------------------------------------------------------
+
+    def _find_login(self, login: str):
+        return self.find_by_email(login) if "@" in login else self.find_by_username(login)
+
+    def login_password(self, login: str, password: str):
+        login = login.strip()
+        if not login or not password:
+            return None
+        if self.cfg["ldap"]["enabled"]:
+            local_user = self._find_login(login)
+            # Local accounts with a password stay local (e.g. the break-glass admin); everyone else -> AD.
+            if not (local_user and local_user["source"] == "local" and local_user["password_hash"]):
+                u = self.login_ldap(login, password)
+                if u:
+                    return u
+        if not self.cfg["auth"]["allow_password"]:
+            return None
+        u = self._find_login(login)
+        if u and u["active"] and verify_password(password, u["password_hash"]):
+            return u
+        return None
+
+    def login_ldap(self, login: str, password: str):
+        try:
+            import ldap3
+            from ldap3.utils.conv import escape_filter_chars
+        except ImportError:  # pragma: no cover
+            log.error("ldap3 not installed")
+            return None
+        c = self.cfg["ldap"]
+        domain = c["domain"]
+        if "@" in login:
+            upn, sam = login, login.split("@")[0]
+        elif "\\" in login:
+            sam = login.split("\\", 1)[1]
+            upn = f"{sam}@{domain}"
+        else:
+            sam, upn = login, f"{login}@{domain}"
+        try:
+            server = ldap3.Server(c["server"], use_ssl=bool(c["use_ssl"]), get_info=ldap3.NONE, connect_timeout=5)
+            conn = ldap3.Connection(server, user=upn, password=password, auto_bind=False, receive_timeout=10)
+            if not conn.bind():
+                return None
+            flt = (f"(&(objectClass=user)(|(sAMAccountName={escape_filter_chars(sam)})"
+                   f"(userPrincipalName={escape_filter_chars(upn)})))")
+            conn.search(c["base_dn"], flt, attributes=[
+                "sAMAccountName", "displayName", "mail", "department", "telephoneNumber", "memberOf"])
+            entry = conn.entries[0] if conn.entries else None
+            conn.unbind()
+        except Exception as e:  # noqa: BLE001
+            log.warning("LDAP login failed for %s: %s", sam, e)
+            return None
+        if entry is None:
+            return None
+
+        def val(attr: str) -> str:
+            v = entry[attr].value if attr in entry else None
+            return str(v) if v else ""
+
+        groups = [g.lower() for g in (entry["memberOf"].values if "memberOf" in entry else [])]
+        role = None
+        if c["admin_group_dn"] and c["admin_group_dn"].lower() in groups:
+            role = "admin"
+        elif c["agent_group_dn"] and c["agent_group_dn"].lower() in groups:
+            role = "agent"
+        return self.upsert_directory_user(
+            username=val("sAMAccountName") or sam, name=val("displayName") or sam,
+            email=val("mail") or None, department=val("department"), phone=val("telephoneNumber"),
+            role=role,
+        )
+
+    def upsert_directory_user(self, *, username, name, email, department="", phone="", role=None):
+        u = self.find_by_username(username) or (self.find_by_email(email) if email else None)
+        if u:
+            self.db.run(
+                "UPDATE users SET username=?, name=?, email=COALESCE(?, email), department=?, phone=?,"
+                " role=?, source='ldap' WHERE id=?",
+                (username, name, email.lower() if email else None, department, phone, role or u["role"], u["id"]),
+            )
+            return self.get_user(u["id"])
+        uid = self.create_user(name=name, email=email, username=username, role=role or "requester",
+                               source="ldap", department=department, phone=phone)
+        return self.get_user(uid)
+
+    # ---- e-mail one-time code --------------------------------------------------------------
+
+    def _may_use_email(self, email: str) -> bool:
+        u = self.find_by_email(email)
+        if u:
+            return bool(u["active"])
+        domains = [d.lower().lstrip("@") for d in self.cfg["auth"]["self_register_domains"]]
+        return "@" in email and email.rsplit("@", 1)[1].lower() in domains
+
+    def request_code(self, email: str) -> None:
+        """Always behaves the same for the caller (no account enumeration)."""
+        email = email.strip().lower()
+        if not self.cfg["auth"]["allow_email_code"] or not self._may_use_email(email):
+            return
+        code = new_login_code()
+        self.db.run("UPDATE login_codes SET used=1 WHERE email=? AND used=0", (email,))
+        self.db.run("INSERT INTO login_codes (email, code_hash, expires_at) VALUES (?,?,?)",
+                    (email, token_hash(code), iso(now() + CODE_TTL)))
+        self.mailer.login_code(email, code)
+        if not self.mailer.enabled:
+            log.info("SMTP disabled - login code for %s is in Admin -> Outbox", email)
+
+    def verify_code(self, email: str, code: str):
+        email = email.strip().lower()
+        row = self.db.one(
+            "SELECT * FROM login_codes WHERE email=? AND used=0 ORDER BY id DESC LIMIT 1", (email,))
+        if not row:
+            return None
+        if parse(row["expires_at"]) < now() or row["attempts"] >= CODE_MAX_ATTEMPTS:
+            self.db.run("UPDATE login_codes SET used=1 WHERE id=?", (row["id"],))
+            return None
+        if token_hash(code.strip()) != row["code_hash"]:
+            self.db.run("UPDATE login_codes SET attempts=attempts+1 WHERE id=?", (row["id"],))
+            return None
+        self.db.run("UPDATE login_codes SET used=1 WHERE id=?", (row["id"],))
+        return self.get_or_create_by_email(email, source="email")

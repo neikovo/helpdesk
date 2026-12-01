@@ -1,0 +1,131 @@
+"""Configuration: config.toml merged over built-in defaults."""
+from __future__ import annotations
+
+import copy
+import os
+import secrets
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULTS: dict = {
+    "server": {
+        "host": "127.0.0.1",
+        "port": 8080,
+        "base_url": "http://127.0.0.1:8080",
+        "secret_key": "",
+        "data_dir": "data",
+        "ticket_prefix": "HD",
+    },
+    "auth": {"allow_password": True, "allow_email_code": True, "self_register_domains": []},
+    "ldap": {
+        "enabled": False,
+        "server": "",
+        "domain": "",
+        "base_dn": "",
+        "agent_group_dn": "",
+        "admin_group_dn": "",
+        "use_ssl": False,
+    },
+    "smtp": {
+        "enabled": False,
+        "host": "",
+        "port": 587,
+        "starttls": True,
+        "username": "",
+        "password": "",
+        "from_addr": "helpdesk@localhost",
+        "from_name": "ИТ Helpdesk",
+    },
+    "imap": {
+        "enabled": False,
+        "host": "",
+        "port": 993,
+        "ssl": True,
+        "username": "",
+        "password": "",
+        "folder": "INBOX",
+        "poll_seconds": 60,
+    },
+    "agent": {"enrollment_key": "change-me"},
+    "sla": {
+        "P1": {"name": "Критичен", "response_hours": 0.5, "resolve_hours": 4},
+        "P2": {"name": "Висок", "response_hours": 2, "resolve_hours": 8},
+        "P3": {"name": "Нормален", "response_hours": 8, "resolve_hours": 40},
+        "P4": {"name": "Нисък", "response_hours": 24, "resolve_hours": 120},
+    },
+    "categories": {
+        "list": [
+            "Хардуер", "Софтуер", "Мрежа / интернет", "Принтер",
+            "Имейл / Outlook", "Достъп / пароли", "Телефония", "Друго",
+        ]
+    },
+}
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+@dataclass
+class Config:
+    raw: dict
+    root: Path = field(default_factory=Path.cwd)
+
+    def __getitem__(self, section: str) -> dict:
+        return self.raw[section]
+
+    @property
+    def data_dir(self) -> Path:
+        p = Path(self.raw["server"]["data_dir"])
+        if not p.is_absolute():
+            p = self.root / p
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "helpdesk.db"
+
+    @property
+    def upload_dir(self) -> Path:
+        p = self.data_dir / "uploads"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def secret_key(self) -> str:
+        key = self.raw["server"].get("secret_key") or ""
+        if key:
+            return key
+        f = self.data_dir / "secret.key"
+        if not f.exists():
+            f.write_text(secrets.token_urlsafe(48), encoding="utf-8")
+        return f.read_text(encoding="utf-8").strip()
+
+    @property
+    def priorities(self) -> list[str]:
+        return sorted(self.raw["sla"].keys())
+
+    @property
+    def categories(self) -> list[str]:
+        return list(self.raw["categories"]["list"])
+
+
+def load_config(path: str | os.PathLike | None = None, overrides: dict | None = None) -> Config:
+    path = Path(path or os.environ.get("HELPDESK_CONFIG", "config.toml"))
+    data: dict = {}
+    if path.exists():
+        # utf-8-sig: tolerate the BOM that Notepad / PowerShell 5 put in front of the file.
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    raw = _merge(DEFAULTS, data)
+    if overrides:
+        raw = _merge(raw, overrides)
+    root = path.resolve().parent if path.exists() else Path.cwd()
+    return Config(raw=raw, root=root)

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Вход - ИТ Helpdesk{% endblock %}
+{% block content %}
+<div class="login-wrap">
+  <div class="brand">
+    <h1>ИТ Helpdesk</h1>
+    <div class="muted">Подаване и проследяване на заявки към ИТ отдела</div>
+  </div>
+  {% if flash %}{% endif %}
+  <div class="panel">
+    <h2>{% if cfg.ldap.enabled %}Вход с домейн акаунт{% else %}Вход с парола{% endif %}</h2>
+    <form method="post" action="/login">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="next" value="{{ next }}">
+      <label>{% if cfg.ldap.enabled %}Потребител (както влизате в компютъра) или имейл{% else %}Имейл или потребителско име{% endif %}</label>
+      <input type="text" name="login" autocomplete="username" required autofocus>
+      <label>Парола</label>
+      <input type="password" name="password" autocomplete="current-password" required>
+      <p><button class="btn">Вход</button></p>
+    </form>
+  </div>
+  {% if cfg.auth.allow_email_code %}
+  <div class="panel">
+    <h2>Вход с код по имейл</h2>
+    {% if code_for %}
+      <p class="muted small">Въведете 6-цифрения код, изпратен на <b>{{ code_for }}</b>.</p>
+      <form method="post" action="/login/verify">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="next" value="{{ next }}">
+        <input type="hidden" name="email" value="{{ code_for }}">
+        <label>Код</label>
+        <input type="text" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code">
+        <p><button class="btn">Потвърди</button> <a href="/login" class="small">друг имейл</a></p>
+      </form>
+    {% else %}
+      <p class="muted small">Без парола: ще получите еднократен код на служебния си имейл.</p>
+      <form method="post" action="/login/code">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="next" value="{{ next }}">
+        <label>Имейл</label>
+        <input type="email" name="email" required>
+        <p><button class="btn sec">Изпрати код</button></p>
+      </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

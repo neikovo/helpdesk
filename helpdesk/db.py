@@ -1,0 +1,177 @@
+"""SQLite storage. One connection per call site; WAL so web + workers can share the file."""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    email TEXT UNIQUE COLLATE NOCASE,
+    username TEXT UNIQUE COLLATE NOCASE,      -- AD sAMAccountName / Windows login
+    name TEXT NOT NULL,
+    department TEXT DEFAULT '',
+    phone TEXT DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'requester',   -- requester | agent | admin
+    password_hash TEXT,
+    source TEXT NOT NULL DEFAULT 'local',     -- local | ldap | email | agent
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS login_codes (
+    id INTEGER PRIMARY KEY,
+    email TEXT NOT NULL COLLATE NOCASE,
+    code_hash TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    used INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS devices (
+    id INTEGER PRIMARY KEY,
+    hostname TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    last_user TEXT DEFAULT '',
+    ip TEXT DEFAULT '',
+    os TEXT DEFAULT '',
+    info_json TEXT DEFAULT '{}',
+    enrolled_at TEXT NOT NULL,
+    last_seen_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS tickets (
+    id INTEGER PRIMARY KEY,
+    subject TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'Друго',
+    priority TEXT NOT NULL DEFAULT 'P3',
+    status TEXT NOT NULL DEFAULT 'new',
+    source TEXT NOT NULL DEFAULT 'web',       -- web | email | phone | agent
+    requester_id INTEGER NOT NULL REFERENCES users(id),
+    assignee_id INTEGER REFERENCES users(id),
+    created_by_id INTEGER REFERENCES users(id),
+    device_id INTEGER REFERENCES devices(id),
+    device_snapshot TEXT DEFAULT '',          -- JSON system info at submit time
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    first_response_at TEXT,
+    resolved_at TEXT,
+    closed_at TEXT,
+    response_due TEXT,
+    resolve_due TEXT,
+    response_breached INTEGER NOT NULL DEFAULT 0,
+    resolve_breached INTEGER NOT NULL DEFAULT 0,
+    paused_seconds INTEGER NOT NULL DEFAULT 0, -- time spent in 'waiting' (SLA clock stopped)
+    paused_since TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_tickets_status ON tickets(status);
+CREATE INDEX IF NOT EXISTS ix_tickets_requester ON tickets(requester_id);
+CREATE INDEX IF NOT EXISTS ix_tickets_assignee ON tickets(assignee_id);
+
+CREATE TABLE IF NOT EXISTS comments (
+    id INTEGER PRIMARY KEY,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    author_id INTEGER REFERENCES users(id),
+    body TEXT NOT NULL,
+    internal INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'web',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_comments_ticket ON comments(ticket_id);
+
+CREATE TABLE IF NOT EXISTS attachments (
+    id INTEGER PRIMARY KEY,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    comment_id INTEGER REFERENCES comments(id),
+    filename TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+    size INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    actor_id INTEGER REFERENCES users(id),
+    kind TEXT NOT NULL,                       -- created | status | assign | priority | category | sla
+    old_value TEXT,
+    new_value TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_events_ticket ON events(ticket_id);
+
+CREATE TABLE IF NOT EXISTS outbox (
+    id INTEGER PRIMARY KEY,
+    to_addr TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    ticket_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'pending',   -- pending | sent | stored | failed
+    error TEXT DEFAULT '',
+    tries INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    sent_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS processed_mail (
+    message_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def iso(dt: datetime | None) -> str | None:
+    return dt.isoformat() if dt else None
+
+
+def parse(s: str | None) -> datetime | None:
+    return datetime.fromisoformat(s) if s else None
+
+
+class Database:
+    def __init__(self, path: Path | str):
+        self.path = str(path)
+
+    def connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.path, timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA journal_mode = WAL")
+        return conn
+
+    @contextmanager
+    def tx(self):
+        conn = self.connect()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def init(self) -> None:
+        with self.tx() as c:
+            c.executescript(SCHEMA)
+
+    def one(self, sql: str, args: tuple = ()) -> sqlite3.Row | None:
+        with self.tx() as c:
+            return c.execute(sql, args).fetchone()
+
+    def all(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
+        with self.tx() as c:
+            return c.execute(sql, args).fetchall()
+
+    def run(self, sql: str, args: tuple = ()) -> int:
+        with self.tx() as c:
+            return c.execute(sql, args).lastrowid

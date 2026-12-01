@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% block title %}{{ t.number }} - {{ t.subject }}{% endblock %}
+{% block content %}
+<div class="small muted"><a href="/tickets{{ '?status=active' if is_staff(user) }}">← Заявки</a></div>
+<h1>{{ t.number }} · {{ t.subject }}</h1>
+<div style="margin:-6px 0 16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+  <span class="badge st-{{ t.status }}">{{ STATUS_LABELS[t.status] }}</span>
+  <span class="pr pr-{{ t.priority }}">{{ t.priority }} · {{ cfg.sla[t.priority].name }}</span>
+  <span class="muted small">{{ t.category }} · {{ SOURCES[t.source] }} · създадена {{ fmt_dt(t.created_at) }}</span>
+</div>
+
+<div class="row">
+<div class="grow">
+  <div class="comment">
+    <div class="meta"><b>{{ requester.name if requester else '?' }}</b> · {{ fmt_dt(t.created_at) }}</div>
+    <div class="body">{{ t.description or '(без описание)' }}</div>
+    {% for a in attachments if not a.comment_id %}
+      {% if a.content_type.startswith('image/') and a.content_type != 'image/svg+xml' %}
+        <a href="/attachments/{{ a.id }}" target="_blank"><img class="thumb" src="/attachments/{{ a.id }}" alt="{{ a.filename }}"></a>
+      {% else %}
+        <a class="attach" href="/attachments/{{ a.id }}">📎 {{ a.filename }} <span class="muted">{{ (a.size / 1024)|round|int }} KB</span></a>
+      {% endif %}
+    {% endfor %}
+  </div>
+
+  {% for c in comments %}
+  <div class="comment {{ 'staff' if c.author_role in ('agent','admin') }} {{ 'internal' if c.internal }}">
+    <div class="meta"><b>{{ c.author_name or 'Система' }}</b> · {{ fmt_dt(c.created_at) }}
+      {% if c.internal %} · <b>вътрешна бележка</b>{% endif %}{% if c.source == 'email' %} · по имейл{% endif %}</div>
+    <div class="body">{{ c.body }}</div>
+    {% for a in attachments if a.comment_id == c.id %}
+      <a class="attach" href="/attachments/{{ a.id }}">📎 {{ a.filename }}</a>
+    {% endfor %}
+  </div>
+  {% endfor %}
+
+  {% if t.status != 'closed' or is_staff(user) %}
+  <div class="panel">
+    <form method="post" action="/tickets/{{ t.id }}/comment" enctype="multipart/form-data">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>{{ 'Отговор' if is_staff(user) else 'Добави коментар' }}</label>
+      <textarea name="body" rows="4"></textarea>
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px">
+        <input type="file" name="files" multiple>
+        {% if is_staff(user) %}
+          <label style="margin:0;font-weight:400"><input type="checkbox" name="internal" value="1"> вътрешна бележка (не се вижда от потребителя)</label>
+          <select name="new_status" style="width:auto">
+            <option value="">статусът не се променя</option>
+            <option value="in_progress">→ В работа</option>
+            <option value="waiting">→ Чака потребителя</option>
+            <option value="resolved">→ Решена</option>
+          </select>
+        {% endif %}
+        <button class="btn">Изпрати</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if not is_staff(user) and t.status == 'resolved' %}
+  <div class="panel">
+    <b>Проблемът решен ли е?</b>
+    <form method="post" action="/tickets/{{ t.id }}/status" style="display:inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn small" name="status" value="closed">Да, затвори</button>
+      <button class="btn small sec" name="status" value="open">Не, отвори отново</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+
+<div class="side">
+  {% if is_staff(user) %}
+  <div class="panel">
+    <h2>Обработка</h2>
+    {% if not t.assignee_id or t.assignee_id != user.id %}
+    <form method="post" action="/tickets/{{ t.id }}/take" style="margin-bottom:10px">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn small">Поемам я</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/tickets/{{ t.id }}/update">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>Статус</label>
+      <select name="status">{% for st in STATUSES %}<option value="{{ st }}" {{ 'selected' if st == t.status }}>{{ STATUS_LABELS[st] }}</option>{% endfor %}</select>
+      <label>Отговорник</label>
+      <select name="assignee_id">
+        <option value="" {{ 'selected' if not t.assignee_id }}>— невъзложена —</option>
+        {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if s.id == t.assignee_id }}>{{ s.name }}</option>{% endfor %}
+      </select>
+      <div class="grid2">
+        <div><label>Приоритет</label>
+          <select name="priority">{% for p in cfg.priorities %}<option value="{{ p }}" {{ 'selected' if p == t.priority }}>{{ p }} {{ cfg.sla[p].name }}</option>{% endfor %}</select></div>
+        <div><label>Категория</label>
+          <select name="category">{% for c in cfg.categories %}<option {{ 'selected' if c == t.category }}>{{ c }}</option>{% endfor %}</select></div>
+      </div>
+      <p><button class="btn small">Запази</button></p>
+    </form>
+  </div>
+  <div class="panel">
+    <h2>SLA</h2>
+    {% set ps, pt = sla_state(t, 'response') %}{% set rs, rt = sla_state(t, 'resolve') %}
+    <dl class="kv">
+      <dt>Реакция до</dt><dd>{{ fmt_dt(t.response_due) }}<div class="sla sla-{{ ps }}">{{ 'отговорено ' if t.first_response_at }}{{ pt }}</div></dd>
+      <dt>Решаване до</dt><dd>{{ fmt_dt(t.resolve_due) }}<div class="sla sla-{{ rs }}">{{ 'решена ' if t.resolved_at }}{{ rt }}</div></dd>
+    </dl>
+  </div>
+  {% endif %}
+
+  <div class="panel">
+    <h2>Подател</h2>
+    {% if requester %}
+    <dl class="kv">
+      <dt>Име</dt><dd>{{ requester.name }}</dd>
+      {% if requester.email %}<dt>Имейл</dt><dd><a href="mailto:{{ requester.email }}">{{ requester.email }}</a></dd>{% endif %}
+      {% if requester.phone %}<dt>Телефон</dt><dd>{{ requester.phone }}</dd>{% endif %}
+      {% if requester.department %}<dt>Отдел</dt><dd>{{ requester.department }}</dd>{% endif %}
+      {% if requester.username %}<dt>Акаунт</dt><dd>{{ requester.username }}</dd>{% endif %}
+    </dl>
+    {% endif %}
+    {% if assignee %}<p class="small muted" style="margin-bottom:0">Отговорник: <b>{{ assignee.name }}</b></p>{% endif %}
+  </div>
+
+  {% if is_staff(user) and t.device_snapshot %}
+  {% set info = t.device_snapshot|fromjson %}
+  <div class="panel">
+    <h2>Компютър</h2>
+    <dl class="kv">
+      <dt>Име</dt><dd>{{ info.hostname }}</dd>
+      <dt>Потребител</dt><dd>{{ info.user }}</dd>
+      <dt>IP</dt><dd>{{ info.ip }}</dd>
+      <dt>ОС</dt><dd>{{ info.os }}</dd>
+      {% if info.cpu %}<dt>CPU</dt><dd>{{ info.cpu }}</dd>{% endif %}
+      {% if info.ram_gb %}<dt>RAM</dt><dd>{{ info.ram_gb }} GB ({{ info.ram_used_pct }}% заета)</dd>{% endif %}
+      {% if info.uptime_h is defined %}<dt>Работи от</dt><dd>{{ info.uptime_h }} ч</dd>{% endif %}
+    </dl>
+    <details style="margin-top:8px"><summary class="small">Всички данни</summary><pre class="info">{{ info|tojson(indent=2) }}</pre></details>
+  </div>
+  {% endif %}
+
+  {% if events %}
+  <div class="panel">
+    <h2>История</h2>
+    <ul class="timeline">
+    {% for e in events %}
+      <li>{{ fmt_dt(e.created_at) }} · <b>{{ e.actor_name or 'Система' }}</b> {{ EVENT_LABELS.get(e.kind, e.kind) }}
+        {% if e.kind == 'status' %}: {{ STATUS_LABELS.get(e.old_value, '') }} → {{ STATUS_LABELS.get(e.new_value, '') }}
+        {% elif e.kind == 'assign' %}: {{ names.get(e.new_value|int, '—') if e.new_value else '—' }}
+        {% elif e.kind == 'sla' %}: {{ 'реакция' if e.new_value == 'response' else 'решаване' }}
+        {% elif e.kind == 'created' %} ({{ SOURCES.get(e.new_value, e.new_value) }})
+        {% elif e.new_value %}: {{ e.old_value }} → {{ e.new_value }}{% endif %}
+      </li>
+    {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+</div>
+</div>
+{% endblock %}

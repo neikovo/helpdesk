@@ -1,0 +1,45 @@
+"""Background loop: SLA checks, auto-close, mail delivery, IMAP polling."""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+
+log = logging.getLogger("helpdesk.workers")
+
+
+class Workers:
+    def __init__(self, services):
+        self.s = services
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._run, name="helpdesk-workers", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _safe(self, name, fn):
+        try:
+            return fn()
+        except Exception:  # noqa: BLE001
+            log.exception("worker task %s failed", name)
+
+    def _run(self) -> None:
+        last_imap = last_close = 0.0
+        poll = max(15, int(self.s.cfg["imap"]["poll_seconds"]))
+        while not self._stop.is_set():
+            t = time.monotonic()
+            self._safe("sla", self.s.tickets.check_sla)
+            self._safe("mail", self.s.mailer.flush)
+            if t - last_imap >= poll:
+                self._safe("imap", self.s.intake.poll)
+                last_imap = t
+            if t - last_close >= 3600:
+                self._safe("autoclose", self.s.tickets.auto_close)
+                last_close = t
+            self._stop.wait(30)

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Потребители - ИТ Helpdesk{% endblock %}
+{% block content %}
+<h1>Потребители</h1>
+<div class="row">
+<div class="grow">
+  <form class="filters" method="get"><input type="search" name="q" value="{{ q }}" placeholder="Търсене"><button class="btn sec">Търси</button></form>
+  <div class="panel" style="padding:0">
+  <table>
+    <thead><tr><th>Име</th><th>Имейл / акаунт</th><th>Отдел</th><th>Източник</th><th>Роля / нова парола</th></tr></thead>
+    <tbody>
+    {% for u in users %}
+    <tr class="{{ 'muted' if not u.active }}">
+      <td><b>{{ u.name }}</b>{% if not u.active %} <span class="badge st-closed">неактивен</span>{% endif %}
+        <div class="small muted">посл. вход: {{ fmt_dt(u.last_login_at) }}</div></td>
+      <td>{{ u.email or '—' }}<div class="small muted">{{ u.username or '' }}</div></td>
+      <td>{{ u.department or '' }}<div class="small muted">{{ u.phone or '' }}</div></td>
+      <td class="small">{{ {'local': 'локален', 'ldap': 'AD', 'email': 'имейл', 'agent': 'агент'}[u.source] }}{{ ' · има парола' if u.password_hash }}</td>
+      <td>
+        <form method="post" action="/admin/users/{{ u.id }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <select name="role" style="width:auto">{% for r, l in ROLE_LABELS.items() %}<option value="{{ r }}" {{ 'selected' if r == u.role }}>{{ l }}</option>{% endfor %}</select>
+          <label style="margin:0;font-weight:400"><input type="checkbox" name="active" value="1" {{ 'checked' if u.active }}> активен</label>
+          <input type="password" name="password" placeholder="нова парола" style="width:120px" autocomplete="new-password">
+          <button class="btn small sec">Запази</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+<div class="side panel">
+  <h2>Нов потребител</h2>
+  <p class="small muted">Служителите с AD акаунт се създават сами при първия вход. Тук добавяте локални акаунти и ИТ специалисти.</p>
+  <form method="post" action="/admin/users">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Име *</label><input type="text" name="name" required>
+    <label>Имейл</label><input type="email" name="email">
+    <label>Потребителско име (AD / Windows)</label><input type="text" name="username">
+    <div class="grid2">
+      <div><label>Отдел</label><input type="text" name="department"></div>
+      <div><label>Телефон</label><input type="tel" name="phone"></div>
+    </div>
+    <label>Роля</label>
+    <select name="role">{% for r, l in ROLE_LABELS.items() %}<option value="{{ r }}">{{ l }}</option>{% endfor %}</select>
+    <label>Парола (по избор)</label><input type="password" name="password" autocomplete="new-password">
+    <p><button class="btn">Създай</button></p>
+  </form>
+</div>
+</div>
+{% endblock %}

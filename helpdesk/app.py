@@ -1,0 +1,531 @@
+"""FastAPI web app: requester portal, IT console, dashboard, admin and the desktop-agent API."""
+from __future__ import annotations
+
+import json
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.middleware.sessions import SessionMiddleware
+
+from .auth import AuthService
+from .config import Config, load_config
+from .db import Database, iso, now, parse
+from .mail_intake import MailIntake
+from .mailer import Mailer
+from .reports import Reports
+from .security import check_csrf, csrf_token, new_token, token_hash
+from .tickets import SOURCES, STATUS_LABELS, STATUSES, TicketService, is_staff
+from .workers import Workers
+
+log = logging.getLogger("helpdesk.web")
+HERE = Path(__file__).parent
+TZ = ZoneInfo("Europe/Sofia")
+ROLE_LABELS = {"requester": "Потребител", "agent": "ИТ специалист", "admin": "Администратор"}
+EVENT_LABELS = {"created": "създаде заявката", "status": "смени статуса", "assign": "смени отговорника",
+                "priority": "смени приоритета", "category": "смени категорията", "sla": "SLA просрочие"}
+
+
+class Services:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.db = Database(cfg.db_path)
+        self.db.init()
+        self.mailer = Mailer(cfg, self.db)
+        self.auth = AuthService(cfg, self.db, self.mailer)
+        self.tickets = TicketService(cfg, self.db, self.mailer)
+        self.intake = MailIntake(cfg, self.db, self.auth, self.tickets)
+        self.reports = Reports(cfg, self.db)
+
+
+class Redirect(Exception):
+    def __init__(self, url: str):
+        self.url = url
+
+
+def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI:
+    cfg = cfg or load_config()
+    s = Services(cfg)
+    workers = Workers(s)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        if start_workers:
+            workers.start()
+        yield
+        workers.stop()
+
+    app = FastAPI(title="ИТ Helpdesk", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.services = s
+    app.add_middleware(SessionMiddleware, secret_key=cfg.secret_key, session_cookie="helpdesk_session",
+                       same_site="lax", max_age=14 * 24 * 3600,
+                       https_only=cfg["server"]["base_url"].startswith("https"))
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    templates = Jinja2Templates(directory=HERE / "templates")
+
+    # ---- template helpers ------------------------------------------------------------------
+
+    def fmt_dt(value, with_time=True):
+        dt = parse(value) if isinstance(value, str) else value
+        if not dt:
+            return "-"
+        dt = dt.astimezone(TZ)
+        return dt.strftime("%d.%m.%Y %H:%M" if with_time else "%d.%m.%Y")
+
+    def sla_state(t, which: str):
+        """('ok'|'warn'|'breach'|'done'|'paused', text)."""
+        if which == "response" and t["first_response_at"]:
+            return ("breach" if t["response_breached"] else "done"), fmt_dt(t["first_response_at"])
+        if which == "resolve" and t["resolved_at"]:
+            return ("breach" if t["resolve_breached"] else "done"), fmt_dt(t["resolved_at"])
+        if t["status"] in ("resolved", "closed"):
+            return "done", "-"
+        due = parse(t[f"{which}_due"])
+        if t["status"] == "waiting":
+            return "paused", "на пауза"
+        left = (due - now()).total_seconds()
+        if left < 0 or t[f"{which}_breached"]:
+            return "breach", "просрочено с " + human_span(-left)
+        total = float(s.cfg["sla"][t["priority"]][f"{which}_hours"]) * 3600
+        return ("warn" if left < total * 0.25 else "ok"), "остават " + human_span(left)
+
+    def human_span(seconds: float) -> str:
+        m = int(seconds // 60)
+        if m < 60:
+            return f"{m} мин"
+        h = m // 60
+        if h < 48:
+            return f"{h} ч {m % 60} мин"
+        return f"{h // 24} дни {h % 24} ч"
+
+    templates.env.globals.update(
+        STATUS_LABELS=STATUS_LABELS, STATUSES=STATUSES, SOURCES=SOURCES, ROLE_LABELS=ROLE_LABELS,
+        EVENT_LABELS=EVENT_LABELS, cfg=cfg, fmt_dt=fmt_dt, sla_state=sla_state, is_staff=is_staff,
+    )
+    templates.env.filters["fromjson"] = lambda v: json.loads(v) if v else {}
+
+    def render(request: Request, name: str, user=None, status_code: int = 200, **ctx):
+        flash = request.session.pop("flash", None)
+        return templates.TemplateResponse(
+            request, name, {"user": user, "csrf": csrf_token(request.session), "flash": flash, **ctx},
+            status_code=status_code)
+
+    def flash(request: Request, msg: str, kind: str = "ok"):
+        request.session["flash"] = {"msg": msg, "kind": kind}
+
+    @app.exception_handler(Redirect)
+    async def _redirect(_req, exc: Redirect):
+        return RedirectResponse(exc.url, status_code=303)
+
+    def current_user(request: Request):
+        uid = request.session.get("uid")
+        u = s.auth.get_user(uid) if uid else None
+        if not u:
+            request.session.pop("uid", None)
+        return u
+
+    def require_user(request: Request):
+        u = current_user(request)
+        if not u:
+            raise Redirect("/login?next=" + request.url.path)
+        return u
+
+    def require_staff(request: Request):
+        u = require_user(request)
+        if not is_staff(u):
+            raise HTTPException(403, "Само за ИТ")
+        return u
+
+    def require_admin(request: Request):
+        u = require_user(request)
+        if u["role"] != "admin":
+            raise HTTPException(403, "Само за администратори")
+        return u
+
+    def csrf(request: Request, token: str | None):
+        if not check_csrf(request.session, token):
+            raise HTTPException(400, "Невалидна форма (CSRF) - презаредете страницата")
+
+    def safe_next(nxt: str | None) -> str:
+        return nxt if nxt and nxt.startswith("/") and not nxt.startswith("//") else "/"
+
+    def sign_in(request: Request, user):
+        request.session.clear()
+        request.session["uid"] = user["id"]
+        s.auth.touch_login(user["id"])
+
+    # ---- auth pages ------------------------------------------------------------------------
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(request: Request, next: str = "/", code_for: str = ""):
+        if current_user(request):
+            return RedirectResponse(safe_next(next), 303)
+        return render(request, "login.html", next=next, code_for=code_for)
+
+    @app.post("/login")
+    def login_password(request: Request, login: str = Form(...), password: str = Form(...),
+                       next: str = Form("/"), csrf_t: str = Form(None, alias="csrf")):
+        csrf(request, csrf_t)
+        u = s.auth.login_password(login, password)
+        if not u:
+            flash(request, "Грешно потребителско име или парола.", "error")
+            return RedirectResponse("/login?next=" + safe_next(next), 303)
+        sign_in(request, u)
+        return RedirectResponse(safe_next(next), 303)
+
+    @app.post("/login/code")
+    def login_code_request(request: Request, email: str = Form(...), next: str = Form("/"),
+                           csrf_t: str = Form(None, alias="csrf")):
+        csrf(request, csrf_t)
+        s.auth.request_code(email)
+        flash(request, "Ако адресът е регистриран, изпратихме код за вход. Проверете пощата си.")
+        from urllib.parse import quote
+        return RedirectResponse(f"/login?code_for={quote(email.strip())}&next={quote(safe_next(next))}", 303)
+
+    @app.post("/login/verify")
+    def login_code_verify(request: Request, email: str = Form(...), code: str = Form(...), next: str = Form("/"),
+                          csrf_t: str = Form(None, alias="csrf")):
+        csrf(request, csrf_t)
+        u = s.auth.verify_code(email, code)
+        if not u:
+            flash(request, "Невалиден или изтекъл код.", "error")
+            from urllib.parse import quote
+            return RedirectResponse(f"/login?code_for={quote(email.strip())}", 303)
+        sign_in(request, u)
+        return RedirectResponse(safe_next(next), 303)
+
+    @app.post("/logout")
+    def logout(request: Request, csrf_t: str = Form(None, alias="csrf")):
+        csrf(request, csrf_t)
+        request.session.clear()
+        return RedirectResponse("/login", 303)
+
+    # ---- tickets ---------------------------------------------------------------------------
+
+    @app.get("/")
+    def home(request: Request):
+        u = require_user(request)
+        return RedirectResponse("/tickets?status=active" if is_staff(u) else "/tickets", 303)
+
+    @app.get("/tickets", response_class=HTMLResponse)
+    def tickets_list(request: Request, status: str = "", assignee: str = "", priority: str = "",
+                     category: str = "", q: str = "", source: str = "", sort: str = "", dir: str = ""):
+        u = require_user(request)
+        rows = s.tickets.list(user=u, status=status or None, assignee=assignee or None,
+                              priority=priority or None, category=category or None, q=q or None,
+                              source=source or None, sort=sort or None, desc=(dir == "desc"))
+        f = {"status": status, "assignee": assignee, "priority": priority, "category": category, "q": q,
+             "source": source, "sort": sort, "dir": dir}
+
+        def sort_url(col: str) -> str:
+            """Header link: same filters, sort by col; clicking the active column flips the direction."""
+            from urllib.parse import urlencode
+            new_dir = "asc" if (f["sort"] == col and f["dir"] == "desc") else \
+                      ("desc" if f["sort"] == col else ("desc" if col in ("created", "number") else "asc"))
+            params = {k: v for k, v in f.items() if v and k not in ("sort", "dir")}
+            return "/tickets?" + urlencode({**params, "sort": col, "dir": new_dir})
+
+        return render(request, "tickets.html", u, tickets=rows, staff=s.tickets.staff() if is_staff(u) else [],
+                      f=f, sort_url=sort_url)
+
+    @app.get("/tickets/new", response_class=HTMLResponse)
+    def ticket_new_page(request: Request):
+        u = require_user(request)
+        return render(request, "ticket_new.html", u, staff=s.tickets.staff() if is_staff(u) else [])
+
+    @app.post("/tickets/new")
+    async def ticket_new(request: Request, subject: str = Form(...), description: str = Form(""),
+                         category: str = Form(""), priority: str = Form("P3"), source: str = Form("web"),
+                         requester_email: str = Form(""), requester_name: str = Form(""),
+                         requester_phone: str = Form(""), requester_department: str = Form(""),
+                         assignee_id: str = Form(""), files: list[UploadFile] = File(default=[]),
+                         csrf_t: str = Form(None, alias="csrf")):
+        u = require_user(request)
+        csrf(request, csrf_t)
+        requester_id = u["id"]
+        assignee = None
+        if is_staff(u):
+            if requester_email.strip():
+                r = s.auth.find_by_email(requester_email)
+                if not r:
+                    rid = s.auth.create_user(name=requester_name.strip() or requester_email.split("@")[0],
+                                             email=requester_email, phone=requester_phone.strip(),
+                                             department=requester_department.strip(), source="local")
+                    r = s.auth.get_user(rid)
+                requester_id = r["id"]
+            elif requester_name.strip():
+                rid = s.auth.create_user(name=requester_name.strip(), phone=requester_phone.strip(),
+                                         department=requester_department.strip(), source="local")
+                requester_id = rid
+            assignee = int(assignee_id) if assignee_id.isdigit() else None
+        else:
+            source = "web"
+            if priority == "P1":
+                priority = "P2"  # P1 is set by IT only
+        t = s.tickets.create(requester_id=requester_id, subject=subject, description=description, category=category,
+                             priority=priority, source=source, created_by_id=u["id"], assignee_id=assignee)
+        for f in files or []:
+            if f.filename:
+                s.tickets.add_attachment(t["id"], f.filename, await f.read(), f.content_type)
+        flash(request, f"Заявка {t['number']} е регистрирана.")
+        return RedirectResponse(f"/tickets/{t['id']}", 303)
+
+    def load_ticket(request: Request, ticket_id: int):
+        u = require_user(request)
+        t = s.tickets.get(ticket_id)
+        if not t or not s.tickets.can_view(u, t):
+            raise HTTPException(404, "Няма такава заявка")
+        return u, t
+
+    @app.get("/tickets/{ticket_id}", response_class=HTMLResponse)
+    def ticket_view(request: Request, ticket_id: int):
+        u, t = load_ticket(request, ticket_id)
+        staff_view = is_staff(u)
+        users = {r["id"]: r for r in s.db.all("SELECT id, name, email, phone, department, username FROM users"
+                                              " WHERE id IN (?,?)", (t["requester_id"], t["assignee_id"] or 0))}
+        events = s.tickets.events(ticket_id) if staff_view else []
+        names = {r["id"]: r["name"] for r in s.tickets.staff()}
+        device = s.db.one("SELECT * FROM devices WHERE id=?", (t["device_id"],)) if t["device_id"] else None
+        return render(request, "ticket.html", u, t=t, requester=users.get(t["requester_id"]),
+                      assignee=users.get(t["assignee_id"]), comments=s.tickets.comments(ticket_id, staff_view),
+                      attachments=s.tickets.attachments(ticket_id), events=events, names=names,
+                      staff=s.tickets.staff() if staff_view else [], device=device)
+
+    @app.post("/tickets/{ticket_id}/comment")
+    async def ticket_comment(request: Request, ticket_id: int, body: str = Form(""), internal: str = Form(""),
+                             new_status: str = Form(""), files: list[UploadFile] = File(default=[]),
+                             csrf_t: str = Form(None, alias="csrf")):
+        u, t = load_ticket(request, ticket_id)
+        csrf(request, csrf_t)
+        cid = s.tickets.add_comment(ticket_id, u, body, internal=bool(internal))
+        for f in files or []:
+            if f.filename:
+                s.tickets.add_attachment(ticket_id, f.filename, await f.read(), f.content_type, comment_id=cid)
+        if new_status:
+            s.tickets.change_status(ticket_id, u, new_status)
+        return RedirectResponse(f"/tickets/{ticket_id}", 303)
+
+    @app.post("/tickets/{ticket_id}/update")
+    def ticket_update(request: Request, ticket_id: int, status: str = Form(""), priority: str = Form(""),
+                      category: str = Form(""), assignee_id: str = Form("keep"),
+                      csrf_t: str = Form(None, alias="csrf")):
+        u, t = load_ticket(request, ticket_id)
+        csrf(request, csrf_t)
+        if not is_staff(u):
+            raise HTTPException(403)
+        if assignee_id != "keep":
+            s.tickets.assign(ticket_id, u, int(assignee_id) if assignee_id.isdigit() else None)
+        if priority:
+            s.tickets.set_priority(ticket_id, u, priority)
+        if category:
+            s.tickets.set_category(ticket_id, u, category)
+        if status:
+            s.tickets.change_status(ticket_id, u, status)
+        return RedirectResponse(f"/tickets/{ticket_id}", 303)
+
+    @app.post("/tickets/{ticket_id}/take")
+    def ticket_take(request: Request, ticket_id: int, csrf_t: str = Form(None, alias="csrf")):
+        u, t = load_ticket(request, ticket_id)
+        csrf(request, csrf_t)
+        if is_staff(u):
+            s.tickets.assign(ticket_id, u, u["id"])
+            if t["status"] in ("new", "open"):
+                s.tickets.change_status(ticket_id, u, "in_progress")
+        return RedirectResponse(f"/tickets/{ticket_id}", 303)
+
+    @app.post("/tickets/{ticket_id}/status")
+    def ticket_requester_status(request: Request, ticket_id: int, status: str = Form(...),
+                                csrf_t: str = Form(None, alias="csrf")):
+        u, t = load_ticket(request, ticket_id)
+        csrf(request, csrf_t)
+        s.tickets.change_status(ticket_id, u, status)
+        return RedirectResponse(f"/tickets/{ticket_id}", 303)
+
+    @app.get("/attachments/{att_id}")
+    def attachment(request: Request, att_id: int):
+        u = require_user(request)
+        a = s.db.one("SELECT * FROM attachments WHERE id=?", (att_id,))
+        if not a:
+            raise HTTPException(404)
+        t = s.tickets.get(a["ticket_id"])
+        if not s.tickets.can_view(u, t):
+            raise HTTPException(404)
+        path = s.cfg.upload_dir / a["stored_name"]
+        inline = a["content_type"].startswith("image/") and a["content_type"] != "image/svg+xml"
+        return FileResponse(path, media_type=a["content_type"] if inline else "application/octet-stream",
+                            filename=a["filename"], content_disposition_type="inline" if inline else "attachment")
+
+    # ---- dashboard & admin -----------------------------------------------------------------
+
+    @app.get("/dashboard", response_class=HTMLResponse)
+    def dashboard(request: Request, days: int = 30):
+        u = require_staff(request)
+        days = days if days in (7, 30, 90, 365) else 30
+        return render(request, "dashboard.html", u, d=s.reports.dashboard(days))
+
+    @app.get("/admin/users", response_class=HTMLResponse)
+    def admin_users(request: Request, q: str = ""):
+        u = require_admin(request)
+        sql, args = "SELECT * FROM users", ()
+        if q:
+            sql += " WHERE name LIKE ? OR email LIKE ? OR username LIKE ? OR department LIKE ?"
+            args = (f"%{q}%",) * 4
+        users = s.db.all(sql + " ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'agent' THEN 1 ELSE 2 END, name", args)
+        return render(request, "admin_users.html", u, users=users, q=q)
+
+    @app.post("/admin/users")
+    def admin_user_create(request: Request, name: str = Form(...), email: str = Form(""), username: str = Form(""),
+                          role: str = Form("requester"), password: str = Form(""), department: str = Form(""),
+                          phone: str = Form(""), csrf_t: str = Form(None, alias="csrf")):
+        require_admin(request)
+        csrf(request, csrf_t)
+        if role not in ROLE_LABELS:
+            role = "requester"
+        if email and s.auth.find_by_email(email) or username and s.auth.find_by_username(username):
+            flash(request, "Вече има потребител с този имейл или потребителско име.", "error")
+        else:
+            s.auth.create_user(name=name.strip(), email=email.strip() or None, username=username.strip() or None,
+                               role=role, password=password or None, department=department.strip(),
+                               phone=phone.strip())
+            flash(request, f"Създаден е потребител {name}.")
+        return RedirectResponse("/admin/users", 303)
+
+    @app.post("/admin/users/{user_id}")
+    def admin_user_update(request: Request, user_id: int, role: str = Form(...), active: str = Form(""),
+                          password: str = Form(""), csrf_t: str = Form(None, alias="csrf")):
+        me = require_admin(request)
+        csrf(request, csrf_t)
+        if user_id == me["id"] and (role != "admin" or not active):
+            flash(request, "Не можете да махнете собствените си администраторски права.", "error")
+            return RedirectResponse("/admin/users", 303)
+        if role in ROLE_LABELS:
+            s.db.run("UPDATE users SET role=?, active=? WHERE id=?", (role, 1 if active else 0, user_id))
+        if password:
+            s.auth.set_password(user_id, password)
+        flash(request, "Записано.")
+        return RedirectResponse("/admin/users", 303)
+
+    @app.get("/admin/outbox", response_class=HTMLResponse)
+    def admin_outbox(request: Request):
+        u = require_admin(request)
+        mails = s.db.all("SELECT * FROM outbox ORDER BY id DESC LIMIT 200")
+        return render(request, "admin_outbox.html", u, mails=mails, smtp=s.mailer.enabled)
+
+    @app.get("/admin/devices", response_class=HTMLResponse)
+    def admin_devices(request: Request):
+        u = require_staff(request)
+        devices = s.db.all(
+            "SELECT d.*, (SELECT COUNT(*) FROM tickets t WHERE t.device_id=d.id) AS ticket_n"
+            " FROM devices d ORDER BY d.last_seen_at DESC")
+        return render(request, "admin_devices.html", u, devices=devices)
+
+    @app.post("/admin/mail-test")
+    async def admin_mail_test(request: Request, raw: UploadFile = File(...), csrf_t: str = Form(None, alias="csrf")):
+        """Feed an .eml file through the intake (to try e-mail tickets without IMAP)."""
+        require_admin(request)
+        csrf(request, csrf_t)
+        res = s.intake.handle_message(await raw.read())
+        flash(request, f"Обработено: {res}")
+        return RedirectResponse("/admin/outbox", 303)
+
+    # ---- desktop agent API -----------------------------------------------------------------
+
+    def device_from(request: Request):
+        auth = request.headers.get("authorization", "")
+        if not auth.lower().startswith("bearer "):
+            raise HTTPException(401, "missing token")
+        d = s.db.one("SELECT * FROM devices WHERE token_hash=?", (token_hash(auth[7:].strip()),))
+        if not d:
+            raise HTTPException(401, "unknown device")
+        return d
+
+    def update_device(d_id: int, info: dict, ip: str):
+        s.db.run("UPDATE devices SET last_seen_at=?, ip=?, os=?, last_user=?, info_json=? WHERE id=?",
+                 (iso(now()), info.get("ip") or ip, info.get("os", "")[:200], info.get("user", "")[:200],
+                  json.dumps(info, ensure_ascii=False)[:20000], d_id))
+
+    def agent_user(username: str, display: str, email: str):
+        sam = username.split("\\")[-1].strip()
+        if not sam:
+            raise HTTPException(400, "username required")
+        u = s.auth.find_by_username(sam)
+        if not u and email:
+            u = s.auth.find_by_email(email)
+            if u and not u["username"]:
+                s.db.run("UPDATE users SET username=? WHERE id=?", (sam, u["id"]))
+        if not u:
+            uid = s.auth.create_user(name=display.strip() or sam, username=sam, email=email or None, source="agent")
+            u = s.auth.get_user(uid)
+        return u
+
+    @app.post("/api/agent/enroll")
+    async def agent_enroll(request: Request):
+        body = await request.json()
+        if body.get("enrollment_key") != s.cfg["agent"]["enrollment_key"]:
+            raise HTTPException(403, "bad enrollment key")
+        hostname = str(body.get("hostname", "")).strip()[:100] or "unknown"
+        token = new_token()
+        did = s.db.run("INSERT INTO devices (hostname, token_hash, enrolled_at) VALUES (?,?,?)",
+                       (hostname, token_hash(token), iso(now())))
+        update_device(did, body.get("info") or {}, request.client.host if request.client else "")
+        return {"device_token": token, "device_id": did}
+
+    @app.get("/api/agent/config")
+    def agent_config(request: Request):
+        device_from(request)
+        return {"categories": s.cfg.categories,
+                "priorities": [{"id": p, "name": s.cfg["sla"][p]["name"]} for p in s.cfg.priorities if p != "P1"],
+                "base_url": s.cfg["server"]["base_url"]}
+
+    @app.post("/api/agent/heartbeat")
+    async def agent_heartbeat(request: Request):
+        d = device_from(request)
+        info = (await request.json()).get("info") or {}
+        update_device(d["id"], info, request.client.host if request.client else "")
+        return {"ok": True}
+
+    @app.post("/api/agent/tickets")
+    async def agent_ticket(request: Request, subject: str = Form(...), description: str = Form(""),
+                           category: str = Form(""), priority: str = Form("P3"), username: str = Form(...),
+                           display_name: str = Form(""), email: str = Form(""), phone: str = Form(""),
+                           info: str = Form("{}"), screenshot: UploadFile | None = File(None)):
+        d = device_from(request)
+        try:
+            info_d = json.loads(info) if info else {}
+        except ValueError:
+            info_d = {}
+        update_device(d["id"], info_d, request.client.host if request.client else "")
+        u = agent_user(username, display_name, email.strip().lower())
+        if phone.strip() and not u["phone"]:
+            s.db.run("UPDATE users SET phone=? WHERE id=?", (phone.strip(), u["id"]))
+        t = s.tickets.create(requester_id=u["id"], subject=subject, description=description, category=category,
+                             priority="P2" if priority == "P1" else priority, source="agent",
+                             device_id=d["id"], device_snapshot=info_d)
+        if screenshot is not None and screenshot.filename:
+            s.tickets.add_attachment(t["id"], screenshot.filename, await screenshot.read(), screenshot.content_type)
+        return {"id": t["id"], "number": t["number"], "url": f"{s.cfg['server']['base_url'].rstrip('/')}/tickets/{t['id']}"}
+
+    @app.get("/api/agent/tickets")
+    def agent_my_tickets(request: Request, username: str):
+        device_from(request)
+        u = s.auth.find_by_username(username.split("\\")[-1].strip())
+        if not u:
+            return {"tickets": []}
+        rows = s.db.all("SELECT id, subject, status, created_at, updated_at FROM tickets WHERE requester_id=?"
+                        " ORDER BY id DESC LIMIT 20", (u["id"],))
+        return {"tickets": [{"id": r["id"], "number": s.tickets.number(r["id"]), "subject": r["subject"],
+                             "status": r["status"], "status_label": STATUS_LABELS[r["status"]],
+                             "created": fmt_dt(r["created_at"]), "updated": fmt_dt(r["updated_at"])}
+                            for r in rows]}
+
+    @app.get("/healthz")
+    def healthz():
+        return JSONResponse({"ok": True, "time": datetime.now(TZ).isoformat()})
+
+    return app
