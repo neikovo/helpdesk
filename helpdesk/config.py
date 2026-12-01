@@ -58,6 +58,17 @@ DEFAULTS: dict = {
         "poll_seconds": 60,
     },
     "agent": {"enrollment_key": ""},
+    "business_hours": {         # task 13: SLA counted in working time
+        "enabled": False,
+        "days": [0, 1, 2, 3, 4],   # Monday..Friday
+        "start": "08:00",
+        "end": "17:00",
+        "holidays": [],            # "DD.MM.YYYY"
+        "always_on": ["P1"],       # priorities still counted 24/7
+    },
+    "notify": {                 # task 27: who gets a mail about a new ticket
+        "new_ticket_staff": "all",  # all | high (P1/P2) | none
+    },
     "backup": {
         "enabled": False,       # scheduled backup
         "folder": "",           # empty = data/backups

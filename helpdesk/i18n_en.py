@@ -421,6 +421,76 @@ EN: dict[str, str] = {
     "Недостъпна система: {name}": "System down: {name}",
     "Системата отново е достъпна (след {t}).": "The system is reachable again (after {t}).",
 
+    # ---- tasks 13, 27, 29, 39, 40
+    "Работно време за SLA": "Working hours for SLA",
+    "Когато е включено, сроковете за реакция и решаване се броят само в работно време. Важи за новите заявки и при смяна на приоритет.":
+        "When on, response and resolution targets count working time only. Applies to new tickets and "
+        "when the priority changes.",
+    "Броене в работно време": "Count working time only",
+    "Работни дни": "Working days",
+    "пон": "Mon", "вт": "Tue", "ср": "Wed", "чет": "Thu", "пет": "Fri", "съб": "Sat", "нед": "Sun",
+    "От": "From",
+    "Приоритети, които се броят 24/7": "Priorities counted 24/7",
+    "Празници (по една дата на ред, ДД.ММ.ГГГГ)": "Holidays (one date per line, DD.MM.YYYY)",
+    "Невалидно работно време - използвайте ЧЧ:ММ и край след началото.":
+        "Invalid working hours - use HH:MM and an end after the start.",
+    "Записано. Пропуснати редове, които не са дата: {n}.": "Saved. Lines that are not a date were skipped: {n}.",
+    "Известия": "Notifications",
+    "Имейл до ИТ при нова невъзложена заявка": "Mail to IT about a new unassigned ticket",
+    "за всички приоритети": "for all priorities",
+    "само за P1 и P2": "only for P1 and P2",
+    "не изпращай": "do not send",
+    "Писмото отива до всички ИТ специалисти и администратори. Възложената заявка винаги известява отговорника, а потребителят получава писмо при всяка промяна по заявката си.":
+        "The mail goes to all IT technicians and administrators. An assigned ticket always notifies the "
+        "assignee, and the requester gets a mail about every change to their ticket.",
+    "Ниво 1 (младши)": "Level 1 (junior)",
+    "Ниво 2 (старши)": "Level 2 (senior)",
+    "Ниво 3 (ръководител)": "Level 3 (lead)",
+    "Ниво - по-старшият може да прехвърля заявките на по-младшите":
+        "Level - a more senior person can transfer tickets held by more junior ones",
+    "Заявката е на по-старши колега: можете да я обработвате, но не и да я прехвърляте.":
+        "This ticket is held by a more senior colleague: you can work on it but not transfer it.",
+    "Заявката е на по-старши колега - не можете да я прехвърлите.":
+        "This ticket is held by a more senior colleague - you cannot transfer it.",
+    "Заявката е на по-старши колега - не можете да я поемете.":
+        "This ticket is held by a more senior colleague - you cannot take it.",
+    "причина за прехвърляне (по избор, вижда се само от ИТ)": "reason for the transfer (optional, visible to IT only)",
+    "прехвърли заявката": "transferred the ticket",
+    "обедини заявката с": "merged the ticket into",
+    "обедини в тази заявка": "merged into this ticket",
+    "Възложи: {name}": "Assigned by: {name}",
+    "Причина: {r}": "Reason: {r}",
+    "Статус: {st}": "Status: {st}",
+    "Заявката е поета от {name}.": "{name} has taken your ticket.",
+    "Заявката е възложена на {name}.": "The ticket has been assigned to {name}.",
+    "Заявката е прехвърлена на {name}.": "The ticket has been transferred to {name}.",
+    "Приоритет: {p} ({name})": "Priority: {p} ({name})",
+    "Промяна по заявката: {s}": "Ticket update: {s}",
+    "Има промяна по вашата заявка {n} ({s}):": "There is an update on your ticket {n} ({s}):",
+    "Дубликат?": "Duplicate?",
+    "Обедини тази заявка с": "Merge this ticket into",
+    "Текстът, коментарите и файловете се копират в другата заявка, а тази се затваря с препратка.":
+        "The text, comments and files are copied to the other ticket, and this one is closed with a pointer.",
+    "Обедини": "Merge",
+    "Тази заявка е обединена с": "This ticket was merged into",
+    "(отговорите по имейл отиват там)": "(e-mail replies go there)",
+    "В тази заявка са обединени: {list}": "Merged into this ticket: {list}",
+    "Заявката е обединена с {n}.": "The ticket was merged into {n}.",
+    "Заявката е обединена с {n}. Продължението е там.": "This ticket was merged into {n}. Please continue there.",
+    "Обединена заявка {n} от {name}: {s}": "Merged ticket {n} from {name}: {s}",
+    "Нямате права.": "You do not have permission.",
+    "Няма такава заявка.": "No such ticket.",
+    "Заявка не може да се обедини със себе си.": "A ticket cannot be merged into itself.",
+    "Целевата заявка е затворена или вече е обединена.": "The target ticket is closed or already merged.",
+    "Тази заявка вече е обединена.": "This ticket has already been merged.",
+    "Изтриване на заявката": "Delete ticket",
+    "Заявката, коментарите, историята и файловете ѝ ще бъдат изтрити завинаги.":
+        "The ticket, its comments, history and files will be deleted permanently.",
+    "Разбирам, изтрий": "I understand, delete",
+    "Изтрий заявката": "Delete ticket",
+    "Потвърдете изтриването.": "Please confirm the deletion.",
+    "Заявка {n} е изтрита.": "Ticket {n} has been deleted.",
+
     # ---- e-mails
     "Може да отговорите директно на това писмо - отговорът ще бъде добавен към заявката.":
         "You can reply to this mail directly - your reply will be added to the ticket.",

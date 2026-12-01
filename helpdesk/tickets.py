@@ -10,7 +10,8 @@ from pathlib import Path
 
 from .config import Config
 from .db import Database, iso, now, parse
-from .i18n import N_
+from .i18n import N_, gettext, norm_lang
+from .sla_calendar import clock_for
 from .mailer import Mailer
 
 log = logging.getLogger("helpdesk.tickets")
@@ -103,6 +104,7 @@ class TicketService:
             source = "web"
         created = now()
         sla = self._sla(priority)
+        clock = clock_for(self.cfg, priority)
         status = "open" if assignee_id else "new"
         with self.db.tx() as c:
             tid = c.execute(
@@ -113,8 +115,8 @@ class TicketService:
                  created_by_id or requester_id, device_id,
                  json.dumps(device_snapshot, ensure_ascii=False) if device_snapshot else "",
                  iso(created), iso(created),
-                 iso(created + timedelta(hours=float(sla["response_hours"]))),
-                 iso(created + timedelta(hours=float(sla["resolve_hours"])))),
+                 iso(clock.add(created, float(sla["response_hours"]) * 3600)),
+                 iso(clock.add(created, float(sla["resolve_hours"]) * 3600))),
             ).lastrowid
             self._event(c, tid, created_by_id or requester_id, "created", None, source)
             if assignee_id:
@@ -126,9 +128,13 @@ class TicketService:
             agent = self.db.one("SELECT * FROM users WHERE id=?", (assignee_id,))
             if agent:
                 self.mailer.ticket_assigned(t, agent)
-        elif priority in ("P1", "P2"):
-            for s in self.staff():
-                self.mailer.new_ticket_for_it(t, s["email"])
+        else:
+            # task 27: who in IT hears about a new, unassigned ticket (Settings -> Notifications)
+            who = self.cfg["notify"].get("new_ticket_staff", "all")
+            if who == "all" or (who == "high" and priority in ("P1", "P2")):
+                for s in self.staff():
+                    if s["id"] != (created_by_id or requester_id):
+                        self.mailer.new_ticket_for_it(t, s["email"])
         return t
 
     # ---- list / search ---------------------------------------------------------------------
@@ -237,7 +243,18 @@ class TicketService:
                 self.mailer.comment_added(t, requester["email"], author["name"] if author else None, body)
         return cid
 
-    def change_status(self, ticket_id: int, actor, status: str, notify: bool = True) -> bool:
+    def _notify_requester(self, ticket_id: int, actor, changes: list[str]) -> None:
+        """Task 40: one mail to the requester listing what changed (never to the person who made the change)."""
+        if not changes:
+            return
+        t = self.get(ticket_id)
+        requester = self.db.one("SELECT * FROM users WHERE id=?", (t["requester_id"],))
+        if requester and requester["email"] and not (actor and actor["id"] == requester["id"]):
+            self.mailer.ticket_changed(t, requester, changes)
+
+    def change_status(self, ticket_id: int, actor, status: str, notify: bool = True,
+                      changes: list | None = None) -> bool:
+        """notify=True mails the requester now; or pass a `changes` list to collect it into one mail."""
         t = self.get(ticket_id)
         if not t or status not in STATUSES or status == t["status"]:
             return False
@@ -249,17 +266,18 @@ class TicketService:
                 return False
         ts = now()
         sets, args = ["status=?", "updated_at=?"], [status, iso(ts)]
-        # SLA pause while waiting for the user.
+        # SLA pause while waiting for the user (counted on the ticket's SLA clock: 24/7 or working hours).
         if status == "waiting" and not t["paused_since"]:
             sets.append("paused_since=?")
             args.append(iso(ts))
         if t["status"] == "waiting" and t["paused_since"]:
-            paused = ts - parse(t["paused_since"])
+            clock = clock_for(self.cfg, t["priority"])
+            paused = clock.between(parse(t["paused_since"]), ts)
             sets += ["paused_since=NULL", "paused_seconds=paused_seconds+?", "resolve_due=?"]
-            args += [int(paused.total_seconds()), iso(parse(t["resolve_due"]) + paused)]
+            args += [int(paused), iso(clock.add(parse(t["resolve_due"]), paused))]
             if not t["first_response_at"]:
                 sets.append("response_due=?")
-                args.append(iso(parse(t["response_due"]) + paused))
+                args.append(iso(clock.add(parse(t["response_due"]), paused)))
         if status == "resolved":
             sets.append("resolved_at=?")
             args.append(iso(ts))
@@ -276,15 +294,41 @@ class TicketService:
             self._event(c, ticket_id, actor["id"] if actor else None, "status", t["status"], status)
             if status in ("in_progress", "waiting", "resolved"):
                 self._mark_first_response(c, t, actor)
-        if notify and status in ("in_progress", "waiting", "resolved", "closed"):
-            requester = self.db.one("SELECT * FROM users WHERE id=?", (t["requester_id"],))
-            if requester and not (actor and actor["id"] == requester["id"]):
-                self.mailer.status_changed(self.get(ticket_id), requester, status)
+        line = ("status", status)
+        if changes is not None:
+            changes.append(line)
+        elif notify:
+            self._notify_requester(ticket_id, actor, [line])
         return True
 
-    def assign(self, ticket_id: int, actor, assignee_id: int | None) -> bool:
+    # ---- assignment and transfer (task 39) -------------------------------------------------
+
+    @staticmethod
+    def level(user) -> int:
+        """Seniority used for transfers. Administrators rank above every level."""
+        if not user:
+            return 0
+        if user["role"] == "admin":
+            return 99
+        return int(user["level"] or 1) if "level" in user.keys() else 1
+
+    def can_reassign(self, actor, t) -> bool:
+        """Free and own tickets can be handed to anyone; a ticket someone else holds only by a more senior person."""
+        if not is_staff(actor):
+            return False
+        if not t["assignee_id"] or t["assignee_id"] == actor["id"]:
+            return True
+        holder = self.db.one("SELECT * FROM users WHERE id=?", (t["assignee_id"],))
+        if not holder or not holder["active"] or holder["role"] not in ("agent", "admin"):
+            return True  # the holder left / lost the role: anyone in IT may pick it up
+        return self.level(actor) > self.level(holder)
+
+    def assign(self, ticket_id: int, actor, assignee_id: int | None, reason: str = "", notify: bool = True,
+               changes: list | None = None) -> bool:
         t = self.get(ticket_id)
         if not t or not is_staff(actor) or t["assignee_id"] == assignee_id:
+            return False
+        if not self.can_reassign(actor, t):
             return False
         agent = None
         if assignee_id:
@@ -292,29 +336,51 @@ class TicketService:
                                 (assignee_id,))
             if not agent:
                 return False
+        transfer = bool(t["assignee_id"])
+        reason = (reason or "").strip()[:1000]
         with self.db.tx() as c:
             c.execute("UPDATE tickets SET assignee_id=?, updated_at=? WHERE id=?",
                       (assignee_id, iso(now()), ticket_id))
             if t["status"] == "new" and assignee_id:
                 c.execute("UPDATE tickets SET status='open' WHERE id=?", (ticket_id,))
                 self._event(c, ticket_id, actor["id"], "status", "new", "open")
-            self._event(c, ticket_id, actor["id"], "assign",
+            self._event(c, ticket_id, actor["id"], "transfer" if transfer else "assign",
                         str(t["assignee_id"]) if t["assignee_id"] else None,
                         str(assignee_id) if assignee_id else None)
+            if reason:
+                # the reason stays inside IT (internal note)
+                c.execute("INSERT INTO comments (ticket_id, author_id, body, internal, source, created_at)"
+                          " VALUES (?,?,?,1,'web',?)", (ticket_id, actor["id"], reason, iso(now())))
         if agent and agent["id"] != actor["id"]:
-            self.mailer.ticket_assigned(self.get(ticket_id), agent)
+            self.mailer.ticket_assigned(self.get(ticket_id), agent, reason=reason, by=actor["name"])
+        if agent:
+            line = ("taken" if agent["id"] == actor["id"] and not transfer else
+                    "transferred" if transfer else "assigned", agent["name"])
+            if changes is not None:
+                changes.append(line)
+            elif notify:
+                self._notify_requester(ticket_id, actor, [line])
         return True
 
-    def set_priority(self, ticket_id: int, actor, priority: str) -> bool:
+    def set_priority(self, ticket_id: int, actor, priority: str, notify: bool = True,
+                     changes: list | None = None) -> bool:
         t = self.get(ticket_id)
         if not t or not is_staff(actor) or priority not in self.cfg["sla"] or priority == t["priority"]:
             return False
         sla = self._sla(priority)
+        clock = clock_for(self.cfg, priority)
         created = parse(t["created_at"])
-        pause = timedelta(seconds=t["paused_seconds"])
-        resp_due = created + timedelta(hours=float(sla["response_hours"])) + pause
-        res_due = created + timedelta(hours=float(sla["resolve_hours"])) + pause
         ts = now()
+        # task 31: also count a pause that is still running (ticket waiting for the user right now)
+        pause = float(t["paused_seconds"])
+        if t["paused_since"]:
+            pause += clock.between(parse(t["paused_since"]), ts)
+        resp_due = clock.add(created, float(sla["response_hours"]) * 3600 + pause)
+        res_due = clock.add(created, float(sla["resolve_hours"]) * 3600 + pause)
+        sets_pause = []
+        if t["paused_since"]:
+            # fold the running pause in, so it is not counted twice when the ticket resumes
+            sets_pause = [int(pause), iso(ts)]
         # A new target still in the future clears the breach flag (response only while unanswered).
         resp_breached = t["response_breached"]
         if not t["first_response_at"] and resp_due > ts:
@@ -326,7 +392,14 @@ class TicketService:
                 " response_breached=?, resolve_breached=? WHERE id=?",
                 (priority, iso(resp_due), iso(res_due), iso(ts), resp_breached, res_breached, ticket_id),
             )
+            if sets_pause:
+                c.execute("UPDATE tickets SET paused_seconds=?, paused_since=? WHERE id=?", (*sets_pause, ticket_id))
             self._event(c, ticket_id, actor["id"], "priority", t["priority"], priority)
+        line = ("priority", priority)
+        if changes is not None:
+            changes.append(line)
+        elif notify:
+            self._notify_requester(ticket_id, actor, [line])
         return True
 
     def set_category(self, ticket_id: int, actor, category: str) -> bool:
@@ -336,6 +409,68 @@ class TicketService:
         with self.db.tx() as c:
             c.execute("UPDATE tickets SET category=?, updated_at=? WHERE id=?", (category, iso(now()), ticket_id))
             self._event(c, ticket_id, actor["id"], "category", t["category"], category)
+        return True
+
+    # ---- merge / delete (task 29) ----------------------------------------------------------
+
+    def merge(self, source_id: int, target_id: int, actor) -> tuple[bool, str]:
+        """Merge a duplicate (source) into target: its text, public comments and files are copied into target,
+        source is closed with a pointer. Returns (ok, Bulgarian error text)."""
+        src, dst = self.get(source_id), self.get(target_id)
+        if not is_staff(actor):
+            return False, N_("Нямате права.")
+        if not src or not dst:
+            return False, N_("Няма такава заявка.")
+        if src["id"] == dst["id"]:
+            return False, N_("Заявка не може да се обедини със себе си.")
+        if dst["status"] == "closed" or dst["merged_into"]:
+            return False, N_("Целевата заявка е затворена или вече е обединена.")
+        if src["merged_into"]:
+            return False, N_("Тази заявка вече е обединена.")
+        lang_ = gettext(norm_lang(self.cfg["server"].get("default_language")))
+        requester = self.db.one("SELECT * FROM users WHERE id=?", (src["requester_id"],))
+        parts = [lang_("Обединена заявка {n} от {name}: {s}").format(
+            n=src["number"], name=requester["name"] if requester else "?", s=src["subject"])]
+        if src["description"]:
+            parts += ["", src["description"]]
+        for cm in self.comments(src["id"], include_internal=False):
+            parts += ["", f"— {cm['author_name'] or '?'} ({cm['created_at'][:16].replace('T', ' ')}):", cm["body"]]
+        ts = iso(now())
+        with self.db.tx() as c:
+            cid = c.execute("INSERT INTO comments (ticket_id, author_id, body, internal, source, created_at)"
+                            " VALUES (?,?,?,0,'web',?)", (dst["id"], actor["id"], "\n".join(parts), ts)).lastrowid
+            # attachments are shared (same stored file), so nothing is lost when either ticket is deleted later
+            c.execute("INSERT INTO attachments (ticket_id, comment_id, filename, stored_name, content_type, size,"
+                      " created_at) SELECT ?, ?, filename, stored_name, content_type, size, created_at"
+                      " FROM attachments WHERE ticket_id=?", (dst["id"], cid, src["id"]))
+            c.execute("UPDATE tickets SET merged_into=?, updated_at=? WHERE id=?", (dst["id"], ts, src["id"]))
+            c.execute("UPDATE tickets SET updated_at=? WHERE id=?", (ts, dst["id"]))
+            self._event(c, src["id"], actor["id"], "merge", None, str(dst["id"]))
+            self._event(c, dst["id"], actor["id"], "merged_from", None, str(src["id"]))
+        self.add_comment(src["id"], actor, lang_("Заявката е обединена с {n}. Продължението е там.").format(
+            n=dst["number"]), notify=True)
+        self.change_status(src["id"], actor, "closed", notify=False)
+        return True, ""
+
+    def delete(self, ticket_id: int, actor) -> bool:
+        """Permanently delete a ticket with its comments, history and files (admins only)."""
+        t = self.get(ticket_id)
+        if not t or not actor or actor["role"] != "admin":
+            return False
+        files = [r["stored_name"] for r in self.attachments(ticket_id)]
+        with self.db.tx() as c:
+            c.execute("DELETE FROM attachments WHERE ticket_id=?", (ticket_id,))
+            c.execute("DELETE FROM comments WHERE ticket_id=?", (ticket_id,))
+            c.execute("DELETE FROM events WHERE ticket_id=?", (ticket_id,))
+            c.execute("UPDATE tickets SET merged_into=NULL WHERE merged_into=?", (ticket_id,))
+            c.execute("UPDATE monitors SET open_ticket_id=NULL WHERE open_ticket_id=?", (ticket_id,))
+            c.execute("UPDATE monitor_events SET ticket_id=NULL WHERE ticket_id=?", (ticket_id,))
+            c.execute("UPDATE outbox SET ticket_id=NULL WHERE ticket_id=?", (ticket_id,))
+            c.execute("DELETE FROM tickets WHERE id=?", (ticket_id,))
+        for name in files:  # remove a file only when no other ticket (e.g. a merge target) still uses it
+            if not self.db.one("SELECT 1 FROM attachments WHERE stored_name=?", (name,)):
+                (self.cfg.upload_dir / name).unlink(missing_ok=True)
+        log.warning("ticket %s deleted by %s", t["number"], actor["email"] or actor["id"])
         return True
 
     def add_attachment(self, ticket_id: int, filename: str, data: bytes, content_type: str | None = None,

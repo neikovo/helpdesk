@@ -27,6 +27,7 @@ from .mailer import Mailer
 from .reports import Reports
 from .security import check_csrf, csrf_token, new_token, token_hash
 from .settings import Settings
+from .sla_calendar import clock_for
 from .tickets import SOURCES, STATUS_LABELS, STATUSES, TicketService, is_staff
 from .workers import Workers
 
@@ -36,7 +37,10 @@ TZ = ZoneInfo("Europe/Sofia")
 ROLE_LABELS = {"requester": N_("Потребител"), "agent": N_("ИТ специалист"), "admin": N_("Администратор")}
 EVENT_LABELS = {"created": N_("създаде заявката"), "status": N_("смени статуса"),
                 "assign": N_("смени отговорника"), "priority": N_("смени приоритета"),
-                "category": N_("смени категорията"), "sla": N_("SLA просрочие")}
+                "category": N_("смени категорията"), "sla": N_("SLA просрочие"),
+                "transfer": N_("прехвърли заявката"), "merge": N_("обедини заявката с"),
+                "merged_from": N_("обедини в тази заявка")}
+LEVELS = {1: N_("Ниво 1 (младши)"), 2: N_("Ниво 2 (старши)"), 3: N_("Ниво 3 (ръководител)")}
 MON_STATUS = {"up": N_("Работи"), "down": N_("Недостъпна"), "unknown": N_("Без данни")}
 USER_SOURCES = {"local": N_("локален"), "ldap": N_("AD"), "email": N_("имейл"), "agent": N_("агент")}
 
@@ -108,12 +112,15 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         left = (due - now()).total_seconds()
         if left < 0 or t[f"{which}_breached"]:
             return "breach", _("просрочено с {t}").format(t=human_span(-left, lang))
+        clock = clock_for(cfg, t["priority"])
+        if clock.business:  # remaining working time, not wall-clock time
+            left = clock.between(now(), due)
         total = float(s.cfg["sla"][t["priority"]][f"{which}_hours"]) * 3600
         return ("warn" if left < total * 0.25 else "ok"), _("остават {t}").format(t=human_span(left, lang))
 
     templates.env.globals.update(
         STATUS_LABELS=STATUS_LABELS, STATUSES=STATUSES, SOURCES=SOURCES, ROLE_LABELS=ROLE_LABELS,
-        EVENT_LABELS=EVENT_LABELS, USER_SOURCES=USER_SOURCES, MON_STATUS=MON_STATUS, LANGS=LANGS, cfg=cfg, fmt_dt=fmt_dt,
+        EVENT_LABELS=EVENT_LABELS, USER_SOURCES=USER_SOURCES, MON_STATUS=MON_STATUS, LEVELS=LEVELS, LANGS=LANGS, cfg=cfg, fmt_dt=fmt_dt,
         is_staff=is_staff,
     )
     templates.env.filters["fromjson"] = lambda v: json.loads(v) if v else {}
@@ -374,10 +381,14 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         events = s.tickets.events(ticket_id) if staff_view else []
         names = {r["id"]: r["name"] for r in s.tickets.staff()}
         device = s.db.one("SELECT * FROM devices WHERE id=?", (t["device_id"],)) if t["device_id"] else None
+        merged_into = s.tickets.get(t["merged_into"]) if t["merged_into"] else None
+        merged_from = s.db.all("SELECT id FROM tickets WHERE merged_into=?", (ticket_id,)) if staff_view else []
         return render(request, "ticket.html", u, t=t, requester=users.get(t["requester_id"]),
                       assignee=users.get(t["assignee_id"]), comments=s.tickets.comments(ticket_id, staff_view),
                       attachments=s.tickets.attachments(ticket_id), events=events, names=names,
-                      staff=s.tickets.staff() if staff_view else [], device=device)
+                      staff=s.tickets.staff() if staff_view else [], device=device,
+                      can_reassign=staff_view and s.tickets.can_reassign(u, t),
+                      merged_into=merged_into, merged_from=[s.tickets.number(r["id"]) for r in merged_from])
 
     @app.post("/tickets/{ticket_id}/comment")
     async def ticket_comment(request: Request, ticket_id: int, body: str = Form(""), internal: str = Form(""),
@@ -395,20 +406,26 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
 
     @app.post("/tickets/{ticket_id}/update")
     def ticket_update(request: Request, ticket_id: int, status: str = Form(""), priority: str = Form(""),
-                      category: str = Form(""), assignee_id: str = Form("keep"),
+                      category: str = Form(""), assignee_id: str = Form("keep"), reason: str = Form(""),
                       csrf_t: str = Form(None, alias="csrf")):
         u, t = load_ticket(request, ticket_id)
         csrf(request, csrf_t)
         if not is_staff(u):
             raise HTTPException(403)
-        if assignee_id != "keep":
-            s.tickets.assign(ticket_id, u, int(assignee_id) if assignee_id.isdigit() else None)
+        changes: list = []  # task 40: everything changed here goes to the requester in one mail
+        new_assignee = int(assignee_id) if assignee_id.isdigit() else None
+        if assignee_id != "keep" and new_assignee != t["assignee_id"]:
+            if not s.tickets.can_reassign(u, t):
+                flash(request, "Заявката е на по-старши колега - не можете да я прехвърлите.", "error")
+                return RedirectResponse(f"/tickets/{ticket_id}", 303)
+            s.tickets.assign(ticket_id, u, new_assignee, reason=reason, changes=changes)
         if priority:
-            s.tickets.set_priority(ticket_id, u, priority)
+            s.tickets.set_priority(ticket_id, u, priority, changes=changes)
         if category:
             s.tickets.set_category(ticket_id, u, category)
         if status:
-            s.tickets.change_status(ticket_id, u, status)
+            s.tickets.change_status(ticket_id, u, status, changes=changes)
+        s.tickets._notify_requester(ticket_id, u, changes)
         return RedirectResponse(f"/tickets/{ticket_id}", 303)
 
     @app.post("/tickets/{ticket_id}/take")
@@ -416,10 +433,45 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         u, t = load_ticket(request, ticket_id)
         csrf(request, csrf_t)
         if is_staff(u):
-            s.tickets.assign(ticket_id, u, u["id"])
+            if not s.tickets.can_reassign(u, t):
+                flash(request, "Заявката е на по-старши колега - не можете да я поемете.", "error")
+                return RedirectResponse(f"/tickets/{ticket_id}", 303)
+            changes: list = []
+            s.tickets.assign(ticket_id, u, u["id"], changes=changes)
             if t["status"] in ("new", "open"):
-                s.tickets.change_status(ticket_id, u, "in_progress")
+                s.tickets.change_status(ticket_id, u, "in_progress", changes=changes)
+            s.tickets._notify_requester(ticket_id, u, changes)
         return RedirectResponse(f"/tickets/{ticket_id}", 303)
+
+    @app.post("/tickets/{ticket_id}/merge")
+    def ticket_merge(request: Request, ticket_id: int, target: str = Form(""),
+                     csrf_t: str = Form(None, alias="csrf")):
+        u, t = load_ticket(request, ticket_id)
+        csrf(request, csrf_t)
+        if not is_staff(u):
+            raise HTTPException(403)
+        q = target.strip().upper()
+        tid = s.tickets.parse_number(f"[{q}]") if "-" in q else (int(q) if q.isdigit() else None)
+        ok, err = s.tickets.merge(ticket_id, tid or 0, u)
+        if not ok:
+            flash(request, err, "error")
+            return RedirectResponse(f"/tickets/{ticket_id}", 303)
+        flash_t(request, "Заявката е обединена с {n}.", n=s.tickets.number(tid))
+        return RedirectResponse(f"/tickets/{tid}", 303)
+
+    @app.post("/tickets/{ticket_id}/delete")
+    def ticket_delete(request: Request, ticket_id: int, confirm: str = Form(""),
+                      csrf_t: str = Form(None, alias="csrf")):
+        u, t = load_ticket(request, ticket_id)
+        csrf(request, csrf_t)
+        if u["role"] != "admin":
+            raise HTTPException(403)
+        if confirm != "yes":
+            flash(request, "Потвърдете изтриването.", "error")
+            return RedirectResponse(f"/tickets/{ticket_id}", 303)
+        s.tickets.delete(ticket_id, u)
+        flash_t(request, "Заявка {n} е изтрита.", n=t["number"])
+        return RedirectResponse("/tickets?status=active", 303)
 
     @app.post("/tickets/{ticket_id}/status")
     def ticket_requester_status(request: Request, ticket_id: int, status: str = Form(...),
@@ -482,7 +534,8 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
 
     @app.post("/admin/users/{user_id}")
     def admin_user_update(request: Request, user_id: int, role: str = Form(...), active: str = Form(""),
-                          password: str = Form(""), csrf_t: str = Form(None, alias="csrf")):
+                          password: str = Form(""), level: str = Form(""),
+                          csrf_t: str = Form(None, alias="csrf")):
         me = require_admin(request)
         csrf(request, csrf_t)
         if user_id == me["id"] and (role != "admin" or not active):
@@ -490,6 +543,8 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             return RedirectResponse("/admin/users", 303)
         if role in ROLE_LABELS:
             s.db.run("UPDATE users SET role=?, active=? WHERE id=?", (role, 1 if active else 0, user_id))
+        if level.isdigit() and int(level) in LEVELS:
+            s.db.run("UPDATE users SET level=? WHERE id=?", (int(level), user_id))
         if password:
             s.auth.set_password(user_id, password)
         flash(request, "Записано.")
@@ -531,7 +586,10 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     @app.get("/admin/settings", response_class=HTMLResponse)
     def admin_settings(request: Request):
         u = require_admin(request)
+        bh = dict(cfg["business_hours"])
+        bh["holidays_text"] = "\n".join(str(h) for h in bh.get("holidays") or [])
         return render(request, "admin_settings.html", u, smtp=cfg["smtp"], imap=cfg["imap"],
+                      bh=bh, notify=cfg["notify"],
                       smtp_security=s.mailer.security(),
                       smtp_has_pw=s.settings.has_secret("smtp", "password"),
                       imap_has_pw=s.settings.has_secret("imap", "password"))
@@ -589,6 +647,42 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         else:
             flash(request, "Записано.")
         return RedirectResponse("/admin/settings#imap", 303)
+
+    @app.post("/admin/settings/business-hours")
+    async def admin_settings_bh(request: Request):
+        require_admin(request)
+        form = await request.form()
+        csrf(request, form.get("csrf"))
+        import re as _re
+        start, end = str(form.get("start", "")).strip(), str(form.get("end", "")).strip()
+        hhmm = r"([01]\d|2[0-3]):[0-5]\d"
+        if not (_re.fullmatch(hhmm, start) and _re.fullmatch(hhmm, end)) or end <= start:
+            flash(request, "Невалидно работно време - използвайте ЧЧ:ММ и край след началото.", "error")
+            return RedirectResponse("/admin/settings#hours", 303)
+        from .sla_calendar import parse_holidays
+        raw_lines = [ln.strip() for ln in str(form.get("holidays", "")).splitlines() if ln.strip()]
+        good = sorted(parse_holidays(raw_lines))
+        days = sorted({int(d) for d in form.getlist("days") if str(d).isdigit() and 0 <= int(d) <= 6})
+        s.settings.save("business_hours", {
+            "enabled": bool(form.get("enabled")), "days": days, "start": start, "end": end,
+            "holidays": [d.strftime("%d.%m.%Y") for d in good],
+            "always_on": [p for p in form.getlist("always_on") if p in cfg["sla"]]})
+        if len(good) < len(raw_lines):
+            flash_t(request, "Записано. Пропуснати редове, които не са дата: {n}.", "error",
+                    n=len(raw_lines) - len(good))
+        else:
+            flash(request, "Записано.")
+        return RedirectResponse("/admin/settings#hours", 303)
+
+    @app.post("/admin/settings/notify")
+    def admin_settings_notify(request: Request, new_ticket_staff: str = Form("all"),
+                              csrf_t: str = Form(None, alias="csrf")):
+        require_admin(request)
+        csrf(request, csrf_t)
+        s.settings.save("notify", {"new_ticket_staff": new_ticket_staff
+                                   if new_ticket_staff in ("all", "high", "none") else "all"})
+        flash(request, "Записано.")
+        return RedirectResponse("/admin/settings#notify", 303)
 
     # ---- backup (task 37) ------------------------------------------------------------------
 

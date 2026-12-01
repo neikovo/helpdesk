@@ -121,7 +121,11 @@ class MailIntake:
             user = self.auth.get_or_create_by_email(addr, name=name or None, source="email")
             tid = self.tickets.parse_number(subject)
             t = self.tickets.get(tid) if tid else None
-            if t and t["status"] != "closed" and (t["requester_id"] == user["id"] or user["role"] != "requester"):
+            allowed_ids = {t["requester_id"]} if t else set()
+            if t and t["merged_into"]:  # replies to a merged duplicate go to the ticket it was merged into
+                t = self.tickets.get(t["merged_into"]) or t
+                allowed_ids.add(t["requester_id"])
+            if t and t["status"] != "closed" and (user["id"] in allowed_ids or user["role"] != "requester"):
                 cid = self.tickets.add_comment(t["id"], user, strip_quoted(body), source="email")
                 for fname, data, ctype in files:
                     self.tickets.add_attachment(t["id"], fname, data, ctype, comment_id=cid)

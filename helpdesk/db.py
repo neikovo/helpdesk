@@ -223,11 +223,16 @@ class Database:
             cols = {r["name"] for r in c.execute("PRAGMA table_info(users)")}
             if "lang" not in cols:
                 c.execute("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT ''")
+            if "level" not in cols:
+                # task 39: seniority of IT staff (1 = first line ... 3 = lead); admins rank above all
+                c.execute("ALTER TABLE users ADD COLUMN level INTEGER NOT NULL DEFAULT 1")
             tcols = {r["name"] for r in c.execute("PRAGMA table_info(tickets)")}
             if "agent_token_hash" not in tcols:
                 # Secret of the Windows profile that submitted the ticket through the agent (task 23).
                 c.execute("ALTER TABLE tickets ADD COLUMN agent_token_hash TEXT")
             c.execute("CREATE INDEX IF NOT EXISTS ix_tickets_agent_token ON tickets(agent_token_hash)")
+            if "merged_into" not in tcols:
+                c.execute("ALTER TABLE tickets ADD COLUMN merged_into INTEGER")  # task 29
 
     def one(self, sql: str, args: tuple = ()) -> sqlite3.Row | None:
         with self.tx() as c:

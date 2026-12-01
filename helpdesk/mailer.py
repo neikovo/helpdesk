@@ -9,9 +9,10 @@ from email.utils import formataddr, make_msgid
 
 from .config import Config
 from .db import Database, iso, now, parse
-from .i18n import N_, category_label, gettext, norm_lang
+from .i18n import N_, category_label, gettext, norm_lang, sla_name
 
 log = logging.getLogger("helpdesk.mail")
+NL = "\n"
 
 # Requester-facing status names in mails ("waiting" is phrased for the reader).
 MAIL_STATUS = {
@@ -162,14 +163,18 @@ class Mailer:
         self.queue(requester["email"], f"[{t['number']}] " + _("Заявката е приета: {s}").format(s=t["subject"]),
                    body, t["id"])
 
-    def ticket_assigned(self, t, agent) -> None:
+    def ticket_assigned(self, t, agent, reason: str = "", by: str | None = None) -> None:
         _ = gettext(self.lang_for(agent["email"]))
-        body = (_("Възложена ви е заявка {n}: {s}").format(n=t["number"], s=t["subject"]) + "\n"
-                + _("Приоритет: {p}").format(p=t["priority"]) + "\n"
-                + _("Срок за реакция: {d}").format(d=self._dt(t["response_due"])) + "\n"
-                + _("Срок за решаване: {d}").format(d=self._dt(t["resolve_due"])) + "\n\n" + self._link(t["id"]))
+        lines = [_("Възложена ви е заявка {n}: {s}").format(n=t["number"], s=t["subject"])]
+        if by:
+            lines.append(_("Възложи: {name}").format(name=by))
+        if reason:
+            lines.append(_("Причина: {r}").format(r=reason))
+        lines += [_("Приоритет: {p}").format(p=t["priority"]),
+                  _("Срок за реакция: {d}").format(d=self._dt(t["response_due"])),
+                  _("Срок за решаване: {d}").format(d=self._dt(t["resolve_due"])), "", self._link(t["id"])]
         self.queue(agent["email"], f"[{t['number']}] " + _("Възложена ви е: {s}").format(s=t["subject"]),
-                   body, t["id"])
+                   NL.join(lines), t["id"])
 
     def new_ticket_for_it(self, t, to_addr: str) -> None:
         lang = self.lang_for(to_addr)
@@ -178,6 +183,37 @@ class Mailer:
                     n=t["number"], p=t["priority"], c=category_label(self.cfg, t["category"], lang), s=t["subject"])
                 + f"\n\n{t['description'][:1500]}\n\n{self._link(t['id'])}")
         self.queue(to_addr, f"[{t['number']}] " + _("Нова заявка: {s}").format(s=t["subject"]), body, t["id"])
+
+    def ticket_changed(self, t, requester, changes: list) -> None:
+        """Task 40: one mail with everything that changed, e.g. taken by + status + priority."""
+        lang = self.lang_for(requester["email"])
+        _ = gettext(lang)
+        lines, resolved = [], False
+        for kind, value in changes:
+            if kind == "status":
+                lines.append(_("Статус: {st}").format(st=_(MAIL_STATUS.get(value, value))))
+                resolved = resolved or value == "resolved"
+            elif kind == "taken":
+                lines.append(_("Заявката е поета от {name}.").format(name=value))
+            elif kind == "assigned":
+                lines.append(_("Заявката е възложена на {name}.").format(name=value))
+            elif kind == "transferred":
+                lines.append(_("Заявката е прехвърлена на {name}.").format(name=value))
+            elif kind == "priority":
+                lines.append(_("Приоритет: {p} ({name})").format(p=value, name=sla_name(self.cfg, value, lang)))
+        if not lines:
+            return
+        if len(changes) == 1 and changes[0][0] == "status":
+            subject = f"[{t['number']}] {_(MAIL_STATUS.get(changes[0][1], changes[0][1]))}: {t['subject']}"
+        else:
+            subject = f"[{t['number']}] " + _("Промяна по заявката: {s}").format(s=t["subject"])
+        body = (_("Здравейте, {name},").format(name=requester["name"]) + NL + NL
+                + _("Има промяна по вашата заявка {n} ({s}):").format(n=t["number"], s=t["subject"]) + NL
+                + NL.join("  - " + ln for ln in lines))
+        if resolved:
+            body += NL + NL + _("Ако проблемът не е решен, отговорете на това писмо и заявката ще бъде отворена отново.")
+        body += NL + NL + self._link(t["id"]) + self._footer(_)
+        self.queue(requester["email"], subject, body, t["id"])
 
     def status_changed(self, t, requester, new_status: str) -> None:
         _ = gettext(self.lang_for(requester["email"]))

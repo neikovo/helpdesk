@@ -20,6 +20,7 @@
         <form method="post" action="/admin/users/{{ u.id }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <select name="role" style="width:auto">{% for r, l in ROLE_LABELS.items() %}<option value="{{ r }}" {{ 'selected' if r == u.role }}>{{ _(l) }}</option>{% endfor %}</select>
+          {% if u.role == 'agent' %}<select name="level" style="width:auto" title="{{ _('Ниво - по-старшият може да прехвърля заявките на по-младшите') }}">{% for n, l in LEVELS.items() %}<option value="{{ n }}" {{ 'selected' if n == u.level }}>{{ _(l) }}</option>{% endfor %}</select>{% endif %}
           <label style="margin:0;font-weight:400"><input type="checkbox" name="active" value="1" {{ 'checked' if u.active }}> {{ _("активен") }}</label>
           <input type="password" name="password" placeholder="{{ _('нова парола') }}" style="width:120px" autocomplete="new-password">
           <button class="btn small sec">{{ _("Запази") }}</button>

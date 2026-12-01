@@ -8,6 +8,8 @@
   <span class="pr pr-{{ t.priority }}">{{ t.priority }} · {{ sla_name(t.priority) }}</span>
   <span class="muted small">{{ cat(t.category) }} · {{ _(SOURCES[t.source]) }} · {{ _("създадена") }} {{ fmt_dt(t.created_at) }}</span>
 </div>
+{% if merged_into %}<div class="flash">{{ _("Тази заявка е обединена с") }} <a href="/tickets/{{ merged_into.id }}"><b>{{ merged_into.number }}</b></a>{% if not is_staff(user) and merged_into.requester_id != user.id %} {{ _("(отговорите по имейл отиват там)") }}{% endif %}.</div>{% endif %}
+{% if merged_from %}<div class="flash">{{ _("В тази заявка са обединени: {list}").format(list=', '.join(merged_from)) }}</div>{% endif %}
 
 <div class="row">
 <div class="grow">
@@ -73,21 +75,28 @@
   {% if is_staff(user) %}
   <div class="panel">
     <h2>{{ _("Обработка") }}</h2>
-    {% if not t.assignee_id or t.assignee_id != user.id %}
+    {% if (not t.assignee_id or t.assignee_id != user.id) and can_reassign %}
     <form method="post" action="/tickets/{{ t.id }}/take" style="margin-bottom:10px">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="btn small">{{ _("Поемам я") }}</button>
     </form>
     {% endif %}
+    {% if not can_reassign %}<p class="small muted" style="margin-top:0">{{ _("Заявката е на по-старши колега: можете да я обработвате, но не и да я прехвърляте.") }}</p>{% endif %}
     <form method="post" action="/tickets/{{ t.id }}/update">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>{{ _("Статус") }}</label>
       <select name="status">{% for st in STATUSES %}<option value="{{ st }}" {{ 'selected' if st == t.status }}>{{ _(STATUS_LABELS[st]) }}</option>{% endfor %}</select>
       <label>{{ _("Отговорник") }}</label>
+      {% if can_reassign %}
       <select name="assignee_id">
         <option value="" {{ 'selected' if not t.assignee_id }}>— {{ _("невъзложена") }} —</option>
-        {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if s.id == t.assignee_id }}>{{ s.name }}</option>{% endfor %}
+        {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if s.id == t.assignee_id }}>{{ s.name }}{% if s.role == 'agent' %} · {{ _(LEVELS.get(s.level, LEVELS[1])) }}{% endif %}</option>{% endfor %}
       </select>
+      <input type="text" name="reason" placeholder="{{ _('причина за прехвърляне (по избор, вижда се само от ИТ)') }}" style="margin-top:6px">
+      {% else %}
+      <input type="hidden" name="assignee_id" value="keep">
+      <div>{{ names.get(t.assignee_id, '—') }}</div>
+      {% endif %}
       <div class="grid2">
         <div><label>{{ _("Приоритет") }}</label>
           <select name="priority">{% for p in cfg.priorities %}<option value="{{ p }}" {{ 'selected' if p == t.priority }}>{{ p }} {{ sla_name(p) }}</option>{% endfor %}</select></div>
@@ -97,6 +106,29 @@
       <p><button class="btn small">{{ _("Запази") }}</button></p>
     </form>
   </div>
+  {% if not t.merged_into %}
+  <div class="panel">
+    <h2>{{ _("Дубликат?") }}</h2>
+    <form method="post" action="/tickets/{{ t.id }}/merge">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>{{ _("Обедини тази заявка с") }}</label>
+      <input type="text" name="target" required placeholder="{{ cfg.server.ticket_prefix }}-000123">
+      <p class="small muted" style="margin:4px 0 0">{{ _("Текстът, коментарите и файловете се копират в другата заявка, а тази се затваря с препратка.") }}</p>
+      <p style="margin-bottom:0"><button class="btn small sec">{{ _("Обедини") }}</button></p>
+    </form>
+  </div>
+  {% endif %}
+  {% if user.role == 'admin' %}
+  <div class="panel">
+    <details><summary class="small" style="color:var(--bad);cursor:pointer">{{ _("Изтриване на заявката") }}</summary>
+    <form method="post" action="/tickets/{{ t.id }}/delete" style="margin-top:8px">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <p class="small" style="margin-top:0">{{ _("Заявката, коментарите, историята и файловете ѝ ще бъдат изтрити завинаги.") }}</p>
+      <label style="font-weight:400"><input type="checkbox" name="confirm" value="yes" required> {{ _("Разбирам, изтрий") }}</label>
+      <p style="margin-bottom:0"><button class="btn small" style="background:var(--bad)">{{ _("Изтрий заявката") }}</button></p>
+    </form></details>
+  </div>
+  {% endif %}
   <div class="panel">
     <h2>SLA</h2>
     {% set ps, pt = sla_state(t, 'response') %}{% set rs, rt = sla_state(t, 'resolve') %}
@@ -146,6 +178,8 @@
       <li>{{ fmt_dt(e.created_at) }} · <b>{{ e.actor_name or _('Система') }}</b> {{ _(EVENT_LABELS.get(e.kind, e.kind)) }}
         {% if e.kind == 'status' %}: {{ _(STATUS_LABELS.get(e.old_value, '')) }} → {{ _(STATUS_LABELS.get(e.new_value, '')) }}
         {% elif e.kind == 'assign' %}: {{ names.get(e.new_value|int, '—') if e.new_value else '—' }}
+        {% elif e.kind == 'transfer' %}: {{ names.get(e.old_value|int, '?') if e.old_value else '—' }} → {{ names.get(e.new_value|int, '—') if e.new_value else '—' }}
+        {% elif e.kind in ('merge', 'merged_from') %} {{ cfg.server.ticket_prefix }}-{{ '%06d'|format(e.new_value|int) }}
         {% elif e.kind == 'sla' %}: {{ _('реакция') if e.new_value == 'response' else _('решаване') }}
         {% elif e.kind == 'created' %} ({{ _(SOURCES.get(e.new_value, e.new_value)) }})
         {% elif e.kind == 'category' %}: {{ cat(e.old_value) }} → {{ cat(e.new_value) }}
