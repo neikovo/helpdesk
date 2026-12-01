@@ -126,6 +126,49 @@ CREATE TABLE IF NOT EXISTS outbox (
     sent_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS monitors (            -- task 41: watched systems
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,                       -- ping | http
+    target TEXT NOT NULL,                     -- host/IP or URL
+    interval_s INTEGER NOT NULL DEFAULT 60,
+    retries INTEGER NOT NULL DEFAULT 3,       -- consecutive failures before "down"
+    timeout_s INTEGER NOT NULL DEFAULT 5,
+    verify_tls INTEGER NOT NULL DEFAULT 1,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    priority TEXT NOT NULL DEFAULT 'P1',
+    category TEXT NOT NULL DEFAULT '',
+    assignee_id INTEGER REFERENCES users(id),
+    status TEXT NOT NULL DEFAULT 'unknown',   -- unknown | up | down
+    fail_count INTEGER NOT NULL DEFAULT 0,
+    last_check_at TEXT,
+    last_change_at TEXT,
+    last_ms INTEGER,
+    last_error TEXT DEFAULT '',
+    open_ticket_id INTEGER REFERENCES tickets(id),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS monitor_checks (      -- recent results (pruned after a few days)
+    id INTEGER PRIMARY KEY,
+    monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+    ts TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    ms INTEGER,
+    error TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_monitor_checks ON monitor_checks(monitor_id, ts);
+
+CREATE TABLE IF NOT EXISTS monitor_events (      -- up/down changes (kept)
+    id INTEGER PRIMARY KEY,
+    monitor_id INTEGER NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+    ts TEXT NOT NULL,
+    status TEXT NOT NULL,
+    error TEXT DEFAULT '',
+    ticket_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS ix_monitor_events ON monitor_events(monitor_id, ts);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,                     -- section:<name> (JSON) or a plain state value
     value TEXT NOT NULL

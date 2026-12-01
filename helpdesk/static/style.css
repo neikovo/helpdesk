@@ -95,6 +95,16 @@ dl.kv dt { color: var(--muted); font-size: 13px; } dl.kv dd { margin: 0; }
 .login-wrap { max-width: 880px; margin: 60px auto; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .login-wrap .brand { grid-column: 1 / -1; text-align: center; }
 .login-wrap .brand h1 { font-size: 26px; margin-bottom: 4px; }
+.dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: #c5ccd6; vertical-align: middle; }
+.dot-up { background: var(--ok); box-shadow: 0 0 0 3px #d9f0e3; }
+.dot-down { background: var(--bad); box-shadow: 0 0 0 3px #f7d9d6; }
+.dot-unknown { background: #aab3c0; }
+.dot-off { background: #e3e7ee; }
+h1 .dot { width: 14px; height: 14px; margin-right: 4px; }
+.spark { display: flex; gap: 2px; align-items: flex-end; height: 18px; }
+.spark i { width: 5px; height: 100%; border-radius: 2px; background: var(--ok); opacity: .85; }
+.spark i.bad { background: var(--bad); }
+.spark.big { height: 28px; } .spark.big i { flex: 1; max-width: 9px; }
 .attach { display: inline-flex; gap: 6px; align-items: center; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; margin: 4px 6px 0 0; font-size: 13px; background: #fafbfc; }
 .thumb { max-width: 100%; max-height: 260px; border: 1px solid var(--line); border-radius: 6px; margin-top: 8px; display: block; }
 .timeline { font-size: 12px; color: var(--muted); list-style: none; padding: 0; margin: 0; }

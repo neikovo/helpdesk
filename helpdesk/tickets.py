@@ -25,7 +25,8 @@ STATUS_LABELS = {
     "closed": N_("Затворена"),
 }
 ACTIVE_STATUSES = ("new", "open", "in_progress", "waiting")
-SOURCES = {"web": N_("Уеб"), "email": N_("Имейл"), "phone": N_("Телефон"), "agent": N_("Агент (PC)")}
+SOURCES = {"web": N_("Уеб"), "email": N_("Имейл"), "phone": N_("Телефон"), "agent": N_("Агент (PC)"),
+           "monitor": N_("Наблюдение")}
 AUTO_CLOSE_AFTER = timedelta(days=3)
 # Column key (from the list page header) -> SQL expression. Whitelist: never put user input in ORDER BY.
 SORT_COLUMNS = {

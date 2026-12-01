@@ -23,6 +23,7 @@
       <a href="/tickets/new" class="{{ 'on' if p == '/tickets/new' }}">{{ _("Нова заявка") }}</a>
       <a href="/dashboard" class="{{ 'on' if p == '/dashboard' }}">{{ _("Табло") }}</a>
       <a href="/admin/devices" class="{{ 'on' if p == '/admin/devices' }}">{{ _("Компютри") }}</a>
+      <a href="/systems" class="{{ 'on' if p.startswith('/systems') }}">{{ _("Системи") }}</a>
       {% if user.role == 'admin' %}
       <a href="/admin/users" class="{{ 'on' if p == '/admin/users' }}">{{ _("Потребители") }}</a>
       <a href="/admin/outbox" class="{{ 'on' if p == '/admin/outbox' }}">{{ _("Поща") }}</a>

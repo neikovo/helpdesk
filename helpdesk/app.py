@@ -21,6 +21,8 @@ from .config import Config, load_config
 from .db import Database, iso, now, parse
 from .i18n import LANGS, N_, category_label, fmt_hours, gettext, human_span, norm_lang, sla_name
 from .mail_intake import MailIntake
+from .monitor import KINDS as MONITOR_KINDS
+from .monitor import MonitorRunner, MonitorService
 from .mailer import Mailer
 from .reports import Reports
 from .security import check_csrf, csrf_token, new_token, token_hash
@@ -35,6 +37,7 @@ ROLE_LABELS = {"requester": N_("Потребител"), "agent": N_("ИТ спе
 EVENT_LABELS = {"created": N_("създаде заявката"), "status": N_("смени статуса"),
                 "assign": N_("смени отговорника"), "priority": N_("смени приоритета"),
                 "category": N_("смени категорията"), "sla": N_("SLA просрочие")}
+MON_STATUS = {"up": N_("Работи"), "down": N_("Недостъпна"), "unknown": N_("Без данни")}
 USER_SOURCES = {"local": N_("локален"), "ldap": N_("AD"), "email": N_("имейл"), "agent": N_("агент")}
 
 
@@ -50,6 +53,7 @@ class Services:
         self.tickets = TicketService(cfg, self.db, self.mailer)
         self.intake = MailIntake(cfg, self.db, self.auth, self.tickets)
         self.reports = Reports(cfg, self.db)
+        self.monitors = MonitorService(cfg, self.db, self.tickets)
 
 
 class Redirect(Exception):
@@ -61,13 +65,16 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     cfg = cfg or load_config()
     s = Services(cfg)
     workers = Workers(s)
+    monitor_runner = MonitorRunner(s.monitors)
 
     @asynccontextmanager
     async def lifespan(_app):
         if start_workers:
             workers.start()
+            monitor_runner.start()
         yield
         workers.stop()
+        monitor_runner.stop()
 
     app = FastAPI(title="ИТ Helpdesk", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.services = s
@@ -106,7 +113,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
 
     templates.env.globals.update(
         STATUS_LABELS=STATUS_LABELS, STATUSES=STATUSES, SOURCES=SOURCES, ROLE_LABELS=ROLE_LABELS,
-        EVENT_LABELS=EVENT_LABELS, USER_SOURCES=USER_SOURCES, LANGS=LANGS, cfg=cfg, fmt_dt=fmt_dt,
+        EVENT_LABELS=EVENT_LABELS, USER_SOURCES=USER_SOURCES, MON_STATUS=MON_STATUS, LANGS=LANGS, cfg=cfg, fmt_dt=fmt_dt,
         is_staff=is_staff,
     )
     templates.env.filters["fromjson"] = lambda v: json.loads(v) if v else {}
@@ -685,6 +692,102 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         except BackupError as e:
             flash_t(request, "Файлът не е валиден бекъп: {err}", "error", err=T(request)(str(e)))
         return RedirectResponse("/admin/backup", 303)
+
+    # ---- systems monitoring (task 41) ------------------------------------------------------
+
+    def monitor_rows():
+        rows = []
+        for m in s.monitors.all():
+            d = dict(m)
+            d["up24"] = s.monitors.uptime(m["id"], 24)
+            d["up7d"] = s.monitors.uptime(m["id"], 24 * 7)
+            d["recent"] = s.monitors.recent(m["id"], 40)
+            d["ticket"] = s.tickets.get(m["open_ticket_id"]) if m["open_ticket_id"] else None
+            rows.append(d)
+        return rows
+
+    @app.get("/systems", response_class=HTMLResponse)
+    def systems(request: Request):
+        u = require_staff(request)
+        rows = monitor_rows()
+        counts = {k: sum(1 for r in rows if r["enabled"] and r["status"] == k) for k in ("up", "down", "unknown")}
+        return render(request, "systems.html", u, monitors=rows, counts=counts)
+
+    def monitor_form_data(name, kind, target, interval_s, retries, timeout_s, verify_tls, enabled, priority,
+                          category, assignee_id) -> dict:
+        kind = kind if kind in MONITOR_KINDS else "ping"
+        target = target.strip()
+        if kind == "http" and target and "://" not in target:
+            target = "http://" + target
+        return {"name": name.strip()[:100], "kind": kind, "target": target[:500],
+                "interval_s": int_in(interval_s, 10, 86400, 60), "retries": int_in(retries, 1, 10, 3),
+                "timeout_s": int_in(timeout_s, 1, 60, 5), "verify_tls": 1 if verify_tls else 0,
+                "enabled": 1 if enabled else 0, "priority": priority if priority in cfg["sla"] else "P1",
+                "category": category if category in cfg.categories else "",
+                "assignee_id": int(assignee_id) if assignee_id.isdigit() else None}
+
+    @app.get("/systems/new", response_class=HTMLResponse)
+    def system_new(request: Request):
+        u = require_admin(request)
+        default_cat = "Мрежа / интернет" if "Мрежа / интернет" in cfg.categories else ""
+        m = {"id": None, "name": "", "kind": "ping", "target": "", "interval_s": 60, "retries": 3, "timeout_s": 5,
+             "verify_tls": 1, "enabled": 1, "priority": "P1", "category": default_cat, "assignee_id": None}
+        return render(request, "system_edit.html", u, m=m, staff=s.tickets.staff(), events=[], recent=[])
+
+    @app.get("/systems/{mid}", response_class=HTMLResponse)
+    def system_view(request: Request, mid: int):
+        u = require_staff(request)
+        m = s.monitors.get(mid)
+        if not m:
+            raise HTTPException(404)
+        return render(request, "system_edit.html", u, m=dict(m), staff=s.tickets.staff(),
+                      events=s.monitors.events(mid), recent=s.monitors.recent(mid, 60),
+                      up24=s.monitors.uptime(mid, 24), up7d=s.monitors.uptime(mid, 24 * 7))
+
+    @app.post("/systems/save")
+    def system_save(request: Request, id: str = Form(""), name: str = Form(""), kind: str = Form("ping"),
+                    target: str = Form(""), interval_s: str = Form("60"), retries: str = Form("3"),
+                    timeout_s: str = Form("5"), verify_tls: str = Form(""), enabled: str = Form(""),
+                    priority: str = Form("P1"), category: str = Form(""), assignee_id: str = Form(""),
+                    csrf_t: str = Form(None, alias="csrf")):
+        u = require_admin(request)
+        csrf(request, csrf_t)
+        data = monitor_form_data(name, kind, target, interval_s, retries, timeout_s, verify_tls, enabled, priority,
+                                 category, assignee_id)
+        mid = int(id) if id.isdigit() and s.monitors.get(int(id)) else None
+        errors = s.monitors.validate(data)
+        if errors:
+            request.session["flash"] = {"msg": " ".join(T(request)(e) for e in errors), "kind": "error"}
+            m = {**data, "id": mid}
+            return render(request, "system_edit.html", u, m=m, staff=s.tickets.staff(), status_code=400,
+                          events=s.monitors.events(mid) if mid else [], recent=[])
+        mid = s.monitors.save(data, mid)
+        flash(request, "Записано.")
+        return RedirectResponse(f"/systems/{mid}", 303)
+
+    @app.post("/systems/{mid}/check")
+    def system_check(request: Request, mid: int, csrf_t: str = Form(None, alias="csrf"), back: str = Form("")):
+        require_staff(request)
+        csrf(request, csrf_t)
+        res = s.monitors.check_now(mid)
+        if res is None:
+            raise HTTPException(404)
+        if res.ok:
+            flash_t(request, "Проверката е успешна ({ms} ms).", ms=res.ms if res.ms is not None else "-")
+        else:
+            flash_t(request, "Проверката не успя: {err}", "error", err=res.error or "-")
+        return RedirectResponse("/systems" if back == "list" else f"/systems/{mid}", 303)
+
+    @app.post("/systems/{mid}/delete")
+    def system_delete(request: Request, mid: int, csrf_t: str = Form(None, alias="csrf")):
+        require_admin(request)
+        csrf(request, csrf_t)
+        m = s.monitors.get(mid)
+        if not m:
+            raise HTTPException(404)
+        s.monitors.delete(mid)
+        flash_t(request, "Изтрита: {name}", name=m["name"])
+        return RedirectResponse("/systems", 303)
 
     # ---- desktop agent API -----------------------------------------------------------------
 

@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}{{ m.name or _("Нова система") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<div class="small muted"><a href="/systems">← {{ _("Системи") }}</a></div>
+<h1>{% if m.id %}<span class="dot dot-{{ m.status if m.enabled else 'off' }}"></span> {{ m.name }}{% else %}{{ _("Нова система") }}{% endif %}</h1>
+{% set admin = user.role == 'admin' %}
+<div class="row">
+<div class="grow">
+  {% if m.id %}
+  <div class="panel">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div>
+        <b>{{ _(MON_STATUS[m.status]) }}</b>{% if m.last_change_at %} · <span class="muted small">{{ _("от {d}").format(d=fmt_dt(m.last_change_at)) }}</span>{% endif %}<br>
+        <span class="small muted">{{ _("Наличност 24 ч / 7 дни") }}: {{ ('%.2f'|format(up24) ~ '%') if up24 is not none else '—' }} / {{ ('%.2f'|format(up7d) ~ '%') if up7d is not none else '—' }}
+          · {{ _("последна проверка") }}: {{ fmt_dt(m.last_check_at) }}{% if m.last_ms is not none %} ({{ m.last_ms }} ms){% endif %}</span>
+        {% if m.last_error %}<div class="small" style="color:var(--bad)">{{ m.last_error }}</div>{% endif %}
+      </div>
+      <form method="post" action="/systems/{{ m.id }}/check" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn sec">↻ {{ _("Провери сега") }}</button>
+      </form>
+    </div>
+    {% if recent %}<div class="spark big" style="margin-top:12px">{% for c in recent %}<i class="{{ 'ok' if c.ok else 'bad' }}" title="{{ fmt_dt(c.ts) }}{{ ' · ' ~ c.ms ~ ' ms' if c.ms is not none }}{{ ' · ' ~ c.error if c.error }}"></i>{% endfor %}</div>{% endif %}
+  </div>
+  <div class="panel">
+    <h2>{{ _("История на сривовете") }}</h2>
+    {% if events %}
+    <ul class="timeline">
+      {% for e in events %}
+      <li>{{ fmt_dt(e.ts) }} · <b style="color:{{ 'var(--bad)' if e.status == 'down' else 'var(--ok)' }}">{{ _(MON_STATUS[e.status]) }}</b>
+        {% if e.error %} · {{ e.error }}{% endif %}{% if e.ticket_id %} · <a href="/tickets/{{ e.ticket_id }}">{{ cfg.server.ticket_prefix }}-{{ '%06d'|format(e.ticket_id) }}</a>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted small">{{ _("Няма сривове.") }}</p>{% endif %}
+  </div>
+  {% endif %}
+</div>
+
+<div class="side panel" style="width:400px">
+  <h2>{{ _("Настройки на проверката") }}</h2>
+  <form method="post" action="/systems/save">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="id" value="{{ m.id or '' }}">
+    <fieldset style="border:0;padding:0;margin:0" {{ 'disabled' if not admin }}>
+    <label>{{ _("Име") }} *</label><input type="text" name="name" value="{{ m.name }}" required maxlength="100" placeholder="{{ _('напр. Файлов сървър') }}">
+    <div class="grid2" style="grid-template-columns:1fr 2fr">
+      <div><label>{{ _("Тип") }}</label>
+        <select name="kind"><option value="ping" {{ 'selected' if m.kind == 'ping' }}>{{ _("Пинг (IP)") }}</option>
+          <option value="http" {{ 'selected' if m.kind == 'http' }}>{{ _("Уеб (URL)") }}</option></select></div>
+      <div><label>{{ _("Адрес") }} *</label><input type="text" name="target" value="{{ m.target }}" required placeholder="10.0.0.5 / https://erp.firma.bg"></div>
+    </div>
+    <div class="grid3">
+      <div><label>{{ _("Интервал (с)") }}</label><input type="text" name="interval_s" value="{{ m.interval_s }}" inputmode="numeric"></div>
+      <div><label>{{ _("Опити") }}</label><input type="text" name="retries" value="{{ m.retries }}" inputmode="numeric"></div>
+      <div><label>{{ _("Таймаут (с)") }}</label><input type="text" name="timeout_s" value="{{ m.timeout_s }}" inputmode="numeric"></div>
+    </div>
+    <p class="small muted" style="margin:4px 0 0">{{ _("„Опити“ = колко поредни неуспешни проверки са нужни, за да се приеме, че системата е паднала. Докато има неуспехи, проверката се повтаря по-често (на 20 с).") }}</p>
+    <label style="font-weight:400"><input type="checkbox" name="verify_tls" value="1" {{ 'checked' if m.verify_tls }}> {{ _("проверявай SSL сертификата (само за уеб)") }}</label>
+    <label style="font-weight:400"><input type="checkbox" name="enabled" value="1" {{ 'checked' if m.enabled }}> {{ _("наблюдението е включено") }}</label>
+    <h2 style="margin-top:16px">{{ _("Автоматична заявка при срив") }}</h2>
+    <div class="grid2">
+      <div><label>{{ _("Приоритет") }}</label>
+        <select name="priority">{% for p in cfg.priorities %}<option value="{{ p }}" {{ 'selected' if p == m.priority }}>{{ p }} {{ sla_name(p) }}</option>{% endfor %}</select></div>
+      <div><label>{{ _("Категория") }}</label>
+        <select name="category"><option value="">—</option>{% for c in cfg.categories %}<option value="{{ c }}" {{ 'selected' if c == m.category }}>{{ cat(c) }}</option>{% endfor %}</select></div>
+    </div>
+    <label>{{ _("Възложи на") }}</label>
+    <select name="assignee_id"><option value="">— {{ _("невъзложена") }} —</option>
+      {% for st in staff %}<option value="{{ st.id }}" {{ 'selected' if st.id == m.assignee_id }}>{{ st.name }}</option>{% endfor %}</select>
+    </fieldset>
+    {% if admin %}<p><button class="btn">{{ _("Запази") }}</button></p>{% endif %}
+  </form>
+  {% if admin and m.id %}
+  <form method="post" action="/systems/{{ m.id }}/delete" onsubmit="return confirm('{{ _('Да изтрия ли тази система и историята ѝ?') }}')">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn small sec" style="color:var(--bad)">{{ _("Изтрий системата") }}</button>
+  </form>
+  {% endif %}
+</div>
+</div>
+{% endblock %}
