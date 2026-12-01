@@ -27,7 +27,7 @@ def test_agent_catalog_complete():
     from pathlib import Path
     from helpdesk_agent.i18n import EN as AGENT_EN
     src = (Path(__file__).resolve().parent.parent / "helpdesk_agent" / "agent.py").read_text(encoding="utf-8")
-    used = {m for m in re.findall(r"""\b_\(\s*["']([^"']*)["']""", src) if CYR.search(m)}
+    used = {m.replace("\\n", "\n") for m in re.findall(r"""\b_\(\s*["']([^"']*)["']""", src) if CYR.search(m)}
     assert not sorted(k for k in used if k not in AGENT_EN)
 
 
@@ -90,8 +90,10 @@ def test_agent_api_language(app):  # noqa: F811
     cfg = c.get("/api/agent/config", headers=h, params={"lang": "en"}).json()
     assert "Hardware" in cfg["category_labels"] and cfg["categories"][0] == "Хардуер"
     assert any(p["name"] == "Normal" for p in cfg["priorities"])
+    ut = "u" * 32
     c.post("/api/agent/tickets", headers=h, data={"subject": "x", "username": "CORP\\bob", "lang": "en",
-                                                   "category": "Хардуер"})
-    lst = c.get("/api/agent/tickets", headers=h, params={"username": "bob", "lang": "en"}).json()["tickets"]
+                                                   "category": "Хардуер", "user_token": ut})
+    lst = c.get("/api/agent/tickets", headers={**h, "X-User-Token": ut},
+                params={"username": "bob", "lang": "en"}).json()["tickets"]
     assert lst[0]["status_label"] == "New"
     assert app.state.services.auth.find_by_username("bob")["lang"] == "en"

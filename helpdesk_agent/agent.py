@@ -71,8 +71,8 @@ class Client:
         return urllib.parse.urlparse(self.base).hostname or "8.8.8.8"
 
     def _req(self, method: str, path: str, data: bytes | None = None, ctype: str | None = None,
-             auth: bool = True, timeout: int = 20) -> dict:
-        req = urllib.request.Request(self.base + path, data=data, method=method)
+             auth: bool = True, timeout: int = 20, headers: dict | None = None) -> dict:
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers=headers or {})
         if ctype:
             req.add_header("Content-Type", ctype)
         if auth and self.token:
@@ -111,11 +111,28 @@ class Client:
         info = sysinfo.collect(self.host, slow=False)
         self.call(lambda: self._json("POST", "/api/agent/heartbeat", {"info": info}))
 
+    @property
+    def user_token(self) -> str:
+        """Secret of this Windows profile (kept in %LOCALAPPDATA%, which other users cannot read).
+        Tickets are tagged with it, and only this profile can list them in "My requests"."""
+        f = state_dir() / "user.json"
+        try:
+            tok = json.loads(f.read_text(encoding="utf-8")).get("token", "")
+        except (OSError, ValueError):
+            tok = ""
+        if len(tok) < 20:
+            import secrets
+            tok = secrets.token_urlsafe(32)
+            f.write_text(json.dumps({"token": tok}), encoding="utf-8")
+        return tok
+
     def my_tickets(self, username: str) -> list[dict]:
         q = urllib.parse.urlencode({"username": username, "lang": get_lang()})
-        return self.call(lambda: self._req("GET", f"/api/agent/tickets?{q}"))["tickets"]
+        return self.call(lambda: self._req("GET", f"/api/agent/tickets?{q}",
+                                           headers={"X-User-Token": self.user_token}))["tickets"]
 
     def submit(self, fields: dict, screenshot_png: bytes | None) -> dict:
+        fields = {**fields, "user_token": self.user_token}
         boundary = uuid.uuid4().hex
         buf = io.BytesIO()
         for k, v in fields.items():
@@ -305,7 +322,7 @@ class AgentUI:
         tv.bind("<Double-1>", open_web)
         ttk.Button(w, text=_("Отвори в браузъра"), command=open_web).pack(pady=(0, 8))
         if not rows:
-            ttk.Label(w, text=_("Нямате заявки.")).place(relx=0.5, rely=0.4, anchor="center")
+            ttk.Label(w, text=_("Нямате заявки, подадени от този компютър.\nВсички заявки се виждат в портала.")).place(relx=0.5, rely=0.4, anchor="center")
 
     def run(self):
         self.root.mainloop()

@@ -33,7 +33,8 @@ EN = {
     "Статус": "Status",
     "Обновена": "Updated",
     "Отвори в браузъра": "Open in browser",
-    "Нямате заявки.": "You have no requests.",
+    "Нямате заявки, подадени от този компютър.\nВсички заявки се виждат в портала.":
+        "You have no requests sent from this computer.\nAll your requests are in the portal.",
     "Отвори портала": "Open the portal",
     "Изход": "Exit",
     "Друго": "Other",

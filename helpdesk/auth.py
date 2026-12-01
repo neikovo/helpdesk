@@ -141,6 +141,52 @@ class AuthService:
                                source="ldap", department=department, phone=phone)
         return self.get_user(uid)
 
+    # ---- brute-force protection ------------------------------------------------------------
+
+    def _window(self) -> timedelta:
+        return timedelta(minutes=float(self.cfg["auth"]["lockout_minutes"]))
+
+    def _limit(self, key: str) -> int:
+        a = self.cfg["auth"]
+        kind = key.split(":", 1)[0]
+        return int({"acct": a["max_failures_per_account"], "ip": a["max_failures_per_ip"],
+                    "code": a["max_codes_per_email"]}[kind])
+
+    def blocked_for(self, *keys: str) -> int:
+        """Seconds until all given keys are below their limit again (0 = not blocked)."""
+        since = now() - self._window()
+        wait = 0
+        for key in keys:
+            rows = self.db.all("SELECT created_at FROM login_failures WHERE key=? AND created_at >= ?"
+                               " ORDER BY created_at", (key, iso(since)))
+            limit = self._limit(key)
+            if len(rows) >= limit:
+                # free again when the oldest failure that keeps us at the limit leaves the window
+                oldest = parse(rows[len(rows) - limit]["created_at"])
+                wait = max(wait, int((oldest + self._window() - now()).total_seconds()) + 1)
+        return wait
+
+    def record_failure(self, *keys: str) -> None:
+        ts = iso(now())
+        with self.db.tx() as c:
+            for key in keys:
+                c.execute("INSERT INTO login_failures (key, created_at) VALUES (?,?)", (key, ts))
+            # housekeeping: nothing older than a day is ever needed
+            c.execute("DELETE FROM login_failures WHERE created_at < ?", (iso(now() - timedelta(days=1)),))
+
+    def clear_failures(self, key: str) -> None:
+        self.db.run("DELETE FROM login_failures WHERE key=?", (key,))
+
+    def account_key(self, login: str) -> str:
+        """One key per person, whichever form they type (e-mail, user, DOMAIN\\user)."""
+        login = login.strip().lower()
+        if "\\" in login:
+            login = login.split("\\", 1)[1]
+        u = self._find_login(login)
+        if not u and "@" in login:
+            u = self.find_by_username(login.split("@")[0])
+        return f"acct:#{u['id']}" if u else f"acct:{login}"
+
     # ---- e-mail one-time code --------------------------------------------------------------
 
     def _may_use_email(self, email: str) -> bool:

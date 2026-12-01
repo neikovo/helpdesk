@@ -1,6 +1,7 @@
 """FastAPI web app: requester portal, IT console, dashboard, admin and the desktop-agent API."""
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 from contextlib import asynccontextmanager
@@ -151,6 +152,10 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     async def _redirect(_req, exc: Redirect):
         return RedirectResponse(exc.url, status_code=303)
 
+    def client_ip(request: Request) -> str:
+        # uvicorn already applies X-Forwarded-For from trusted proxies (proxy_headers=True)
+        return request.client.host if request.client else "?"
+
     def current_user(request: Request):
         uid = request.session.get("uid")
         u = s.auth.get_user(uid) if uid else None
@@ -203,10 +208,20 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     def login_password(request: Request, login: str = Form(...), password: str = Form(...),
                        next: str = Form("/"), csrf_t: str = Form(None, alias="csrf")):
         csrf(request, csrf_t)
+        keys = (s.auth.account_key(login), "ip:" + client_ip(request))
+        wait = s.auth.blocked_for(*keys)
+        if wait:
+            # Do not even try (protects AD accounts from lockout through the helpdesk too).
+            flash_t(request, "Твърде много неуспешни опита. Опитайте отново след {m} мин.", "error",
+                    m=max(1, -(-wait // 60)))
+            return RedirectResponse("/login?next=" + safe_next(next), 303)
         u = s.auth.login_password(login, password)
         if not u:
+            s.auth.record_failure(*keys)
+            log.warning("failed sign-in for %r from %s", login[:80], keys[1][3:])
             flash(request, "Грешно потребителско име или парола.", "error")
             return RedirectResponse("/login?next=" + safe_next(next), 303)
+        s.auth.clear_failures(keys[0])
         sign_in(request, u)
         return RedirectResponse(safe_next(next), 303)
 
@@ -214,6 +229,14 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     def login_code_request(request: Request, email: str = Form(...), next: str = Form("/"),
                            csrf_t: str = Form(None, alias="csrf")):
         csrf(request, csrf_t)
+        code_key = "code:" + email.strip().lower()
+        ip_key = "ip:" + client_ip(request)
+        wait = s.auth.blocked_for(code_key, ip_key)
+        if wait:
+            flash_t(request, "Твърде много заявки за код. Опитайте отново след {m} мин.", "error",
+                    m=max(1, -(-wait // 60)))
+            return RedirectResponse("/login", 303)
+        s.auth.record_failure(code_key)  # counts code requests, so nobody can flood a mailbox
         s.auth.request_code(email)
         flash(request, "Ако адресът е регистриран, изпратихме код за вход. Проверете пощата си.")
         from urllib.parse import quote
@@ -223,11 +246,19 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     def login_code_verify(request: Request, email: str = Form(...), code: str = Form(...), next: str = Form("/"),
                           csrf_t: str = Form(None, alias="csrf")):
         csrf(request, csrf_t)
+        from urllib.parse import quote
+        keys = (s.auth.account_key(email), "ip:" + client_ip(request))
+        wait = s.auth.blocked_for(*keys)
+        if wait:
+            flash_t(request, "Твърде много неуспешни опита. Опитайте отново след {m} мин.", "error",
+                    m=max(1, -(-wait // 60)))
+            return RedirectResponse(f"/login?code_for={quote(email.strip())}", 303)
         u = s.auth.verify_code(email, code)
         if not u:
+            s.auth.record_failure(*keys)
             flash(request, "Невалиден или изтекъл код.", "error")
-            from urllib.parse import quote
             return RedirectResponse(f"/login?code_for={quote(email.strip())}", 303)
+        s.auth.clear_failures(keys[0])
         sign_in(request, u)
         return RedirectResponse(safe_next(next), 303)
 
@@ -465,7 +496,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         devices = s.db.all(
             "SELECT d.*, (SELECT COUNT(*) FROM tickets t WHERE t.device_id=d.id) AS ticket_n"
             " FROM devices d ORDER BY d.last_seen_at DESC")
-        return render(request, "admin_devices.html", u, devices=devices)
+        return render(request, "admin_devices.html", u, devices=devices,
+                      enrollment_key=s.cfg.enrollment_key if u["role"] == "admin" else None,
+                      key_generated=s.cfg.enrollment_key_is_generated)
 
     @app.post("/admin/mail-test")
     async def admin_mail_test(request: Request, raw: UploadFile = File(...), csrf_t: str = Form(None, alias="csrf")):
@@ -509,7 +542,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     @app.post("/api/agent/enroll")
     async def agent_enroll(request: Request):
         body = await request.json()
-        if body.get("enrollment_key") != s.cfg["agent"]["enrollment_key"]:
+        if not hmac.compare_digest(str(body.get("enrollment_key", "")).encode(), s.cfg.enrollment_key.encode()):
             raise HTTPException(403, "bad enrollment key")
         hostname = str(body.get("hostname", "")).strip()[:100] or "unknown"
         token = new_token()
@@ -538,7 +571,8 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     async def agent_ticket(request: Request, subject: str = Form(...), description: str = Form(""), lang: str = Form(""),
                            category: str = Form(""), priority: str = Form("P3"), username: str = Form(...),
                            display_name: str = Form(""), email: str = Form(""), phone: str = Form(""),
-                           info: str = Form("{}"), screenshot: UploadFile | None = File(None)):
+                           info: str = Form("{}"), screenshot: UploadFile | None = File(None),
+                           user_token: str = Form("")):
         d = device_from(request)
         try:
             info_d = json.loads(info) if info else {}
@@ -553,6 +587,10 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         t = s.tickets.create(requester_id=u["id"], subject=subject, description=description, category=category,
                              priority="P2" if priority == "P1" else priority, source="agent",
                              device_id=d["id"], device_snapshot=info_d)
+        if len(user_token) >= 20:
+            # The agent keeps this secret in the Windows profile (%LOCALAPPDATA%); only that profile can
+            # list these tickets later. A device token alone is not enough (task 23).
+            s.db.run("UPDATE tickets SET agent_token_hash=? WHERE id=?", (token_hash(user_token), t["id"]))
         if screenshot is not None and screenshot.filename:
             s.tickets.add_attachment(t["id"], screenshot.filename, await screenshot.read(), screenshot.content_type)
         return {"id": t["id"], "number": t["number"], "url": f"{s.cfg['server']['base_url'].rstrip('/')}/tickets/{t['id']}"}
@@ -560,11 +598,15 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     @app.get("/api/agent/tickets")
     def agent_my_tickets(request: Request, username: str, lang: str = ""):
         device_from(request)
+        # Only tickets submitted from this Windows profile: the agent proves it with its per-profile secret.
+        # Knowing a username is not enough to read someone else's tickets.
+        user_token = request.headers.get("x-user-token", "")
         u = s.auth.find_by_username(username.split("\\")[-1].strip())
-        if not u:
+        if not u or len(user_token) < 20:
             return {"tickets": []}
-        rows = s.db.all("SELECT id, subject, status, created_at, updated_at FROM tickets WHERE requester_id=?"
-                        " ORDER BY id DESC LIMIT 20", (u["id"],))
+        rows = s.db.all("SELECT id, subject, status, created_at, updated_at FROM tickets"
+                        " WHERE requester_id=? AND agent_token_hash=? ORDER BY id DESC LIMIT 20",
+                        (u["id"], token_hash(user_token)))
         return {"tickets": [{"id": r["id"], "number": s.tickets.number(r["id"]), "subject": r["subject"],
                              "status": r["status"],
                              "status_label": gettext(norm_lang(lang, norm_lang(cfg["server"].get("default_language"))))(

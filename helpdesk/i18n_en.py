@@ -81,6 +81,10 @@ EN: dict[str, str] = {
     "Ако адресът е регистриран, изпратихме код за вход. Проверете пощата си.":
         "If the address is registered, we have sent a sign-in code. Please check your mailbox.",
     "Невалиден или изтекъл код.": "Invalid or expired code.",
+    "Твърде много неуспешни опита. Опитайте отново след {m} мин.":
+        "Too many failed attempts. Please try again in {m} min.",
+    "Твърде много заявки за код. Опитайте отново след {m} мин.":
+        "Too many code requests. Please try again in {m} min.",
     "Невалидна форма (CSRF) - презаредете страницата": "Invalid form (CSRF) - please reload the page",
     "Само за ИТ": "IT staff only",
     "Само за администратори": "Administrators only",
@@ -240,6 +244,13 @@ EN: dict[str, str] = {
 
     # ---- admin: computers
     "Компютри с агент": "Computers with the agent",
+    "Ключ за регистрация на агентите": "Agent enrolment key",
+    "Сложете го в agent.toml на компютрите. Агентите, които вече са регистрирани, не се засягат от смяна на ключа.":
+        "Put it in agent.toml on the computers. Agents that are already enrolled are not affected "
+        "if the key changes.",
+    "Ключът е генериран автоматично (data/enrollment.key). Може да зададете свой в [agent] enrollment_key в config.toml.":
+        "The key was generated automatically (data/enrollment.key). You can set your own in "
+        "[agent] enrollment_key in config.toml.",
     "Последен потребител": "Last user",
     "Последно видян": "Last seen",
     "{m} {free}/{total} GB свободни": "{m} {free}/{total} GB free",

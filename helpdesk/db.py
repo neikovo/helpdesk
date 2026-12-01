@@ -32,6 +32,13 @@ CREATE TABLE IF NOT EXISTS login_codes (
     used INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS login_failures (
+    id INTEGER PRIMARY KEY,
+    key TEXT NOT NULL,                        -- acct:<login> | ip:<address> | code:<email>
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_login_failures_key ON login_failures(key, created_at);
+
 CREATE TABLE IF NOT EXISTS devices (
     id INTEGER PRIMARY KEY,
     hostname TEXT NOT NULL,
@@ -168,6 +175,11 @@ class Database:
             cols = {r["name"] for r in c.execute("PRAGMA table_info(users)")}
             if "lang" not in cols:
                 c.execute("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT ''")
+            tcols = {r["name"] for r in c.execute("PRAGMA table_info(tickets)")}
+            if "agent_token_hash" not in tcols:
+                # Secret of the Windows profile that submitted the ticket through the agent (task 23).
+                c.execute("ALTER TABLE tickets ADD COLUMN agent_token_hash TEXT")
+            c.execute("CREATE INDEX IF NOT EXISTS ix_tickets_agent_token ON tickets(agent_token_hash)")
 
     def one(self, sql: str, args: tuple = ()) -> sqlite3.Row | None:
         with self.tx() as c:

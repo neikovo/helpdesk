@@ -2,6 +2,15 @@
 {% block title %}{{ _("Компютри") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
 {% block content %}
 <h1>{{ _("Компютри с агент") }}</h1>
+{% if enrollment_key %}
+<div class="panel">
+  <h2>{{ _("Ключ за регистрация на агентите") }}</h2>
+  <p class="small muted">{{ _("Сложете го в agent.toml на компютрите. Агентите, които вече са регистрирани, не се засягат от смяна на ключа.") }}</p>
+  <pre class="info">server_url = "{{ cfg.server.base_url }}"
+enrollment_key = "{{ enrollment_key }}"</pre>
+  {% if key_generated %}<p class="small muted" style="margin-bottom:0">{{ _("Ключът е генериран автоматично (data/enrollment.key). Може да зададете свой в [agent] enrollment_key в config.toml.") }}</p>{% endif %}
+</div>
+{% endif %}
 <div class="panel" style="padding:0">
 <table>
   <thead><tr><th>{{ _("Компютър") }}</th><th>{{ _("Последен потребител") }}</th><th>IP</th><th>{{ _("ОС") }}</th><th>{{ _("Хардуер") }}</th><th>{{ _("Последно видян") }}</th><th>{{ _("Заявки") }}</th></tr></thead>

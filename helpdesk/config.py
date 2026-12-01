@@ -18,7 +18,16 @@ DEFAULTS: dict = {
         "ticket_prefix": "HD",
         "default_language": "bg",
     },
-    "auth": {"allow_password": True, "allow_email_code": True, "self_register_domains": []},
+    "auth": {
+        "allow_password": True,
+        "allow_email_code": True,
+        "self_register_domains": [],
+        # Brute-force protection: failed sign-ins within lockout_minutes
+        "max_failures_per_account": 5,
+        "max_failures_per_ip": 20,
+        "max_codes_per_email": 5,
+        "lockout_minutes": 15,
+    },
     "ldap": {
         "enabled": False,
         "server": "",
@@ -48,7 +57,7 @@ DEFAULTS: dict = {
         "folder": "INBOX",
         "poll_seconds": 60,
     },
-    "agent": {"enrollment_key": "change-me"},
+    "agent": {"enrollment_key": ""},
     "sla": {
         "P1": {"name": "Критичен", "response_hours": 0.5, "resolve_hours": 4},
         "P2": {"name": "Висок", "response_hours": 2, "resolve_hours": 8},
@@ -62,6 +71,9 @@ DEFAULTS: dict = {
         ]
     },
 }
+
+
+WEAK_ENROLLMENT_KEYS = {"", "change-me"}
 
 
 def _merge(base: dict, over: dict) -> dict:
@@ -108,6 +120,22 @@ class Config:
         f = self.data_dir / "secret.key"
         if not f.exists():
             f.write_text(secrets.token_urlsafe(48), encoding="utf-8")
+        return f.read_text(encoding="utf-8").strip()
+
+    @property
+    def enrollment_key_is_generated(self) -> bool:
+        return (self.raw["agent"].get("enrollment_key") or "").strip() in WEAK_ENROLLMENT_KEYS
+
+    @property
+    def enrollment_key(self) -> str:
+        """Key the desktop agents enrol with. A missing or default value ("change-me") is never accepted:
+        a random key is generated once into data/enrollment.key instead (shown to admins on the Computers page)."""
+        key = (self.raw["agent"].get("enrollment_key") or "").strip()
+        if key not in WEAK_ENROLLMENT_KEYS:
+            return key
+        f = self.data_dir / "enrollment.key"
+        if not f.exists():
+            f.write_text(secrets.token_urlsafe(24), encoding="utf-8")
         return f.read_text(encoding="utf-8").strip()
 
     @property

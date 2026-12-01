@@ -20,6 +20,13 @@ allow_password = true
 allow_email_code = true
 # Anyone may register a requester account with an e-mail in these domains (empty = no self-registration).
 self_register_domains = []
+# Brute-force protection. After this many failed sign-ins within lockout_minutes the account (or the
+# computer's IP) must wait until the window has passed. Applies to AD sign-ins too, so the helpdesk never
+# becomes a way to lock people out of AD.
+max_failures_per_account = 5
+max_failures_per_ip = 20
+max_codes_per_email = 5
+lockout_minutes = 15
 
 [ldap]
 enabled = false
@@ -57,7 +64,9 @@ poll_seconds = 60
 
 [agent]
 # Desktop agents enrol with this key and then use their own device token.
-enrollment_key = "change-me"
+# Leave empty to have a random key generated into data/enrollment.key (admins see it on the Computers page).
+# "change-me" is never accepted.
+enrollment_key = ""
 
 # SLA targets in hours (calendar hours), per priority. name_en = English label.
 [sla.P1]

@@ -165,14 +165,17 @@ def test_agent_api(app):
     h = {"Authorization": f"Bearer {token}"}
     assert c.get("/api/agent/config", headers=h).json()["categories"]
     info = {"hostname": "PC1", "user": "CORP\\ivan", "ip": "10.0.0.5", "os": "Windows 11"}
+    ivan_token = "i" * 32
     r = c.post("/api/agent/tickets", headers=h, data={
-        "subject": "Мониторът мига", "username": "CORP\\ivan", "display_name": "Иван", "info": json.dumps(info)},
+        "subject": "Мониторът мига", "username": "CORP\\ivan", "display_name": "Иван", "info": json.dumps(info),
+        "user_token": ivan_token},
         files={"screenshot": ("s.png", b"\x89PNG\r\n\x1a\nfake", "image/png")})
     assert r.status_code == 200, r.text
     t = s.tickets.get(r.json()["id"])
     assert t["source"] == "agent" and t["requester_id"] == s.auth.find_by_username("ivan")["id"]
     assert len(s.tickets.attachments(t["id"])) == 1
-    lst = c.get("/api/agent/tickets", headers=h, params={"username": "CORP\\ivan"}).json()["tickets"]
+    lst = c.get("/api/agent/tickets", headers={**h, "X-User-Token": ivan_token},
+                params={"username": "CORP\\ivan"}).json()["tickets"]
     assert lst[0]["number"] == t["number"]
     assert c.get("/api/agent/config", headers={"Authorization": "Bearer nope"}).status_code == 401
 
