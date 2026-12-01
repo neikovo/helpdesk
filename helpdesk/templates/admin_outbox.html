@@ -1,38 +1,40 @@
 {% extends "base.html" %}
-{% block title %}Поща - ИТ Helpdesk{% endblock %}
+{% block title %}{{ _("Поща") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
 {% block content %}
-<h1>Изходяща поща</h1>
+<h1>{{ _("Изходяща поща") }}</h1>
 <div class="row">
 <div class="grow">
   {% if not smtp %}
-  <div class="flash error">SMTP е изключен - писмата не се изпращат, а само се пазят тук (вкл. кодовете за вход). Включете <code>[smtp]</code> в config.toml.</div>
+  <div class="flash error">{{ _("SMTP е изключен - писмата не се изпращат, а само се пазят тук (вкл. кодовете за вход). Включете [smtp] в config.toml.") }}</div>
   {% endif %}
+  {% set st_cls = {'sent': 'st-resolved', 'stored': 'st-closed', 'pending': 'st-in_progress', 'failed': 'st-waiting'} %}
+  {% set st_lbl = {'sent': _('изпратено'), 'stored': _('само записано'), 'pending': _('чака'), 'failed': _('грешка')} %}
   <div class="panel" style="padding:0">
   <table>
-    <thead><tr><th>Кога</th><th>До</th><th>Тема</th><th>Статус</th></tr></thead>
+    <thead><tr><th>{{ _("Кога") }}</th><th>{{ _("До") }}</th><th>{{ _("Тема") }}</th><th>{{ _("Статус") }}</th></tr></thead>
     <tbody>
     {% for m in mails %}
     <tr>
       <td class="small">{{ fmt_dt(m.created_at) }}</td>
       <td>{{ m.to_addr }}</td>
       <td><details><summary>{{ m.subject }}</summary><div class="body small" style="margin-top:6px">{{ m.body }}</div></details></td>
-      <td><span class="badge {{ {'sent': 'st-resolved', 'stored': 'st-closed', 'pending': 'st-in_progress', 'failed': 'st-waiting'}[m.status] }}">{{ {'sent': 'изпратено', 'stored': 'само записано', 'pending': 'чака', 'failed': 'грешка'}[m.status] }}</span>
+      <td><span class="badge {{ st_cls[m.status] }}">{{ st_lbl[m.status] }}</span>
         {% if m.error %}<div class="small" style="color:var(--bad)">{{ m.error }}</div>{% endif %}</td>
     </tr>
-    {% else %}<tr><td colspan="4" class="empty">Няма писма.</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="4" class="empty">{{ _("Няма писма.") }}</td></tr>{% endfor %}
     </tbody>
   </table>
   </div>
 </div>
 <div class="side panel">
-  <h2>Тест на входящ имейл</h2>
-  <p class="small muted">Качете .eml файл (запазено писмо от Outlook), за да видите как би станало на заявка или отговор - без да е включен IMAP.</p>
+  <h2>{{ _("Тест на входящ имейл") }}</h2>
+  <p class="small muted">{{ _("Качете .eml файл (запазено писмо от Outlook), за да видите как би станало на заявка или отговор - без да е включен IMAP.") }}</p>
   <form method="post" action="/admin/mail-test" enctype="multipart/form-data">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="file" name="raw" accept=".eml,message/rfc822" required>
-    <p><button class="btn small">Обработи</button></p>
+    <p><button class="btn small">{{ _("Обработи") }}</button></p>
   </form>
-  <p class="small muted">IMAP: {{ 'включен' if cfg.imap.enabled else 'изключен' }}{% if cfg.imap.enabled %} ({{ cfg.imap.username }}, на всеки {{ cfg.imap.poll_seconds }} с){% endif %}</p>
+  <p class="small muted">IMAP: {{ _('включен') if cfg.imap.enabled else _('изключен') }}{% if cfg.imap.enabled %} ({{ _("{user}, на всеки {sec} с").format(user=cfg.imap.username, sec=cfg.imap.poll_seconds) }}){% endif %}</p>
 </div>
 </div>
 {% endblock %}

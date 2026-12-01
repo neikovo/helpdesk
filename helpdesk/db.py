@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT NOT NULL DEFAULT 'requester',   -- requester | agent | admin
     password_hash TEXT,
     source TEXT NOT NULL DEFAULT 'local',     -- local | ldap | email | agent
+    lang TEXT NOT NULL DEFAULT '',            -- '' = system default, 'bg' | 'en'
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     last_login_at TEXT
@@ -163,6 +164,10 @@ class Database:
     def init(self) -> None:
         with self.tx() as c:
             c.executescript(SCHEMA)
+            # Additive migrations for databases created by older versions.
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(users)")}
+            if "lang" not in cols:
+                c.execute("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT ''")
 
     def one(self, sql: str, args: tuple = ()) -> sqlite3.Row | None:
         with self.tx() as c:

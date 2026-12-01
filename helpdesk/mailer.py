@@ -7,17 +7,19 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 
 from .config import Config
-from .db import Database, iso, now
+from .db import Database, iso, now, parse
+from .i18n import N_, category_label, gettext, norm_lang
 
 log = logging.getLogger("helpdesk.mail")
 
-STATUS_BG = {
-    "new": "Нова",
-    "open": "Отворена",
-    "in_progress": "В работа",
-    "waiting": "Чака отговор от вас",
-    "resolved": "Решена",
-    "closed": "Затворена",
+# Requester-facing status names in mails ("waiting" is phrased for the reader).
+MAIL_STATUS = {
+    "new": N_("Нова"),
+    "open": N_("Отворена"),
+    "in_progress": N_("В работа"),
+    "waiting": N_("Чака отговор от вас"),
+    "resolved": N_("Решена"),
+    "closed": N_("Затворена"),
 }
 
 
@@ -87,53 +89,85 @@ class Mailer:
         return sent
 
     # ---- templates -------------------------------------------------------------------------
+    # Each mail is written in the recipient's language (users.lang, else the system default).
+
+    def lang_for(self, to_addr: str | None) -> str:
+        default = norm_lang(self.cfg["server"].get("default_language"))
+        if not to_addr:
+            return default
+        row = self.db.one("SELECT lang FROM users WHERE email=?", (to_addr.strip(),))
+        return norm_lang(row["lang"], default) if row and row["lang"] else default
 
     def _link(self, ticket_id: int) -> str:
         return f"{self.cfg['server']['base_url'].rstrip('/')}/tickets/{ticket_id}"
 
-    def _footer(self) -> str:
-        return ("\n\n--\nМоже да отговорите директно на това писмо - отговорът ще бъде добавен към заявката.\n"
-                "Моля, запазете номера в квадратни скоби в темата.")
+    @staticmethod
+    def _dt(value: str | None) -> str:
+        if not value:
+            return "-"
+        from zoneinfo import ZoneInfo
+        return parse(value).astimezone(ZoneInfo("Europe/Sofia")).strftime("%d.%m.%Y %H:%M")
+
+    def _footer(self, _) -> str:
+        return "\n\n--\n" + _("Може да отговорите директно на това писмо - отговорът ще бъде добавен към заявката.") + \
+            "\n" + _("Моля, запазете номера в квадратни скоби в темата.")
 
     def ticket_created(self, t, requester) -> None:
-        body = (f"Здравейте, {requester['name']},\n\n"
-                f"Регистрирахме вашата заявка {t['number']}: {t['subject']}\n"
-                f"Приоритет: {t['priority']}  Категория: {t['category']}\n\n"
-                f"Проследяване: {self._link(t['id'])}" + self._footer())
-        self.queue(requester["email"], f"[{t['number']}] Заявката е приета: {t['subject']}", body, t["id"])
+        lang = self.lang_for(requester["email"])
+        _ = gettext(lang)
+        body = (_("Здравейте, {name},").format(name=requester["name"]) + "\n\n"
+                + _("Регистрирахме вашата заявка {n}: {s}").format(n=t["number"], s=t["subject"]) + "\n"
+                + _("Приоритет: {p}  Категория: {c}").format(
+                    p=t["priority"], c=category_label(self.cfg, t["category"], lang)) + "\n\n"
+                + _("Проследяване: {url}").format(url=self._link(t["id"])) + self._footer(_))
+        self.queue(requester["email"], f"[{t['number']}] " + _("Заявката е приета: {s}").format(s=t["subject"]),
+                   body, t["id"])
 
     def ticket_assigned(self, t, agent) -> None:
-        body = (f"Възложена ви е заявка {t['number']}: {t['subject']}\n"
-                f"Приоритет: {t['priority']}\nСрок за реакция: {t['response_due'] or '-'}\n"
-                f"Срок за решаване: {t['resolve_due'] or '-'}\n\n{self._link(t['id'])}")
-        self.queue(agent["email"], f"[{t['number']}] Възложена ви е: {t['subject']}", body, t["id"])
+        _ = gettext(self.lang_for(agent["email"]))
+        body = (_("Възложена ви е заявка {n}: {s}").format(n=t["number"], s=t["subject"]) + "\n"
+                + _("Приоритет: {p}").format(p=t["priority"]) + "\n"
+                + _("Срок за реакция: {d}").format(d=self._dt(t["response_due"])) + "\n"
+                + _("Срок за решаване: {d}").format(d=self._dt(t["resolve_due"])) + "\n\n" + self._link(t["id"]))
+        self.queue(agent["email"], f"[{t['number']}] " + _("Възложена ви е: {s}").format(s=t["subject"]),
+                   body, t["id"])
 
     def new_ticket_for_it(self, t, to_addr: str) -> None:
-        body = (f"Нова заявка {t['number']} ({t['priority']}, {t['category']}): {t['subject']}\n\n"
-                f"{t['description'][:1500]}\n\n{self._link(t['id'])}")
-        self.queue(to_addr, f"[{t['number']}] Нова заявка: {t['subject']}", body, t["id"])
+        lang = self.lang_for(to_addr)
+        _ = gettext(lang)
+        body = (_("Нова заявка {n} ({p}, {c}): {s}").format(
+                    n=t["number"], p=t["priority"], c=category_label(self.cfg, t["category"], lang), s=t["subject"])
+                + f"\n\n{t['description'][:1500]}\n\n{self._link(t['id'])}")
+        self.queue(to_addr, f"[{t['number']}] " + _("Нова заявка: {s}").format(s=t["subject"]), body, t["id"])
 
     def status_changed(self, t, requester, new_status: str) -> None:
-        label = STATUS_BG.get(new_status, new_status)
+        _ = gettext(self.lang_for(requester["email"]))
+        label = _(MAIL_STATUS.get(new_status, new_status))
         extra = ""
         if new_status == "resolved":
-            extra = "\nАко проблемът не е решен, отговорете на това писмо и заявката ще бъде отворена отново."
-        body = (f"Здравейте, {requester['name']},\n\nСтатусът на заявка {t['number']} ({t['subject']}) "
-                f"е променен на: {label}.{extra}\n\n{self._link(t['id'])}" + self._footer())
+            extra = "\n" + _("Ако проблемът не е решен, отговорете на това писмо и заявката ще бъде отворена отново.")
+        body = (_("Здравейте, {name},").format(name=requester["name"]) + "\n\n"
+                + _("Статусът на заявка {n} ({s}) е променен на: {st}.").format(
+                    n=t["number"], s=t["subject"], st=label)
+                + extra + "\n\n" + self._link(t["id"]) + self._footer(_))
         self.queue(requester["email"], f"[{t['number']}] {label}: {t['subject']}", body, t["id"])
 
-    def comment_added(self, t, to_addr: str, author_name: str, text: str) -> None:
-        body = (f"{author_name} написа по заявка {t['number']} ({t['subject']}):\n\n{text}\n\n"
-                f"{self._link(t['id'])}" + self._footer())
-        self.queue(to_addr, f"[{t['number']}] Нов отговор: {t['subject']}", body, t["id"])
+    def comment_added(self, t, to_addr: str, author_name: str | None, text: str) -> None:
+        _ = gettext(self.lang_for(to_addr))
+        body = (_("{who} написа по заявка {n} ({s}):").format(who=author_name or _("ИТ"), n=t["number"],
+                                                             s=t["subject"])
+                + f"\n\n{text}\n\n{self._link(t['id'])}" + self._footer(_))
+        self.queue(to_addr, f"[{t['number']}] " + _("Нов отговор: {s}").format(s=t["subject"]), body, t["id"])
 
     def sla_breach(self, t, to_addr: str, which: str) -> None:
-        what = "реакция" if which == "response" else "решаване"
-        body = (f"ПРОСРОЧЕН срок за {what} по заявка {t['number']} ({t['priority']}): {t['subject']}\n\n"
-                f"{self._link(t['id'])}")
-        self.queue(to_addr, f"[{t['number']}] SLA просрочие ({what})", body, t["id"])
+        _ = gettext(self.lang_for(to_addr))
+        what = _("реакция") if which == "response" else _("решаване")
+        body = (_("ПРОСРОЧЕН срок за {what} по заявка {n} ({p}): {s}").format(
+                    what=what, n=t["number"], p=t["priority"], s=t["subject"]) + f"\n\n{self._link(t['id'])}")
+        self.queue(to_addr, f"[{t['number']}] " + _("SLA просрочие ({what})").format(what=what), body, t["id"])
 
     def login_code(self, to_addr: str, code: str) -> None:
-        body = (f"Вашият код за вход в ИТ Helpdesk: {code}\n\nКодът е валиден 10 минути. "
-                "Ако не сте поискали код, игнорирайте това писмо.")
-        self.queue(to_addr, "Код за вход в ИТ Helpdesk", body)
+        _ = gettext(self.lang_for(to_addr))
+        body = (_("Вашият код за вход в ИТ Helpdesk: {code}").format(code=code) + "\n\n"
+                + _("Кодът е валиден 10 минути. Ако не сте поискали код, игнорирайте това писмо."))
+        self.queue(to_addr, _("Код за вход в ИТ Helpdesk"), body)

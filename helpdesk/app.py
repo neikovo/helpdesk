@@ -17,6 +17,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from .auth import AuthService
 from .config import Config, load_config
 from .db import Database, iso, now, parse
+from .i18n import LANGS, N_, category_label, fmt_hours, gettext, human_span, norm_lang, sla_name
 from .mail_intake import MailIntake
 from .mailer import Mailer
 from .reports import Reports
@@ -27,9 +28,11 @@ from .workers import Workers
 log = logging.getLogger("helpdesk.web")
 HERE = Path(__file__).parent
 TZ = ZoneInfo("Europe/Sofia")
-ROLE_LABELS = {"requester": "Потребител", "agent": "ИТ специалист", "admin": "Администратор"}
-EVENT_LABELS = {"created": "създаде заявката", "status": "смени статуса", "assign": "смени отговорника",
-                "priority": "смени приоритета", "category": "смени категорията", "sla": "SLA просрочие"}
+ROLE_LABELS = {"requester": N_("Потребител"), "agent": N_("ИТ специалист"), "admin": N_("Администратор")}
+EVENT_LABELS = {"created": N_("създаде заявката"), "status": N_("смени статуса"),
+                "assign": N_("смени отговорника"), "priority": N_("смени приоритета"),
+                "category": N_("смени категорията"), "sla": N_("SLA просрочие")}
+USER_SOURCES = {"local": N_("локален"), "ldap": N_("AD"), "email": N_("имейл"), "agent": N_("агент")}
 
 
 class Services:
@@ -78,8 +81,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         dt = dt.astimezone(TZ)
         return dt.strftime("%d.%m.%Y %H:%M" if with_time else "%d.%m.%Y")
 
-    def sla_state(t, which: str):
+    def sla_state(t, which: str, lang: str = "bg"):
         """('ok'|'warn'|'breach'|'done'|'paused', text)."""
+        _ = gettext(lang)
         if which == "response" and t["first_response_at"]:
             return ("breach" if t["response_breached"] else "done"), fmt_dt(t["first_response_at"])
         if which == "resolve" and t["resolved_at"]:
@@ -88,36 +92,60 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             return "done", "-"
         due = parse(t[f"{which}_due"])
         if t["status"] == "waiting":
-            return "paused", "на пауза"
+            return "paused", _("на пауза")
         left = (due - now()).total_seconds()
         if left < 0 or t[f"{which}_breached"]:
-            return "breach", "просрочено с " + human_span(-left)
+            return "breach", _("просрочено с {t}").format(t=human_span(-left, lang))
         total = float(s.cfg["sla"][t["priority"]][f"{which}_hours"]) * 3600
-        return ("warn" if left < total * 0.25 else "ok"), "остават " + human_span(left)
-
-    def human_span(seconds: float) -> str:
-        m = int(seconds // 60)
-        if m < 60:
-            return f"{m} мин"
-        h = m // 60
-        if h < 48:
-            return f"{h} ч {m % 60} мин"
-        return f"{h // 24} дни {h % 24} ч"
+        return ("warn" if left < total * 0.25 else "ok"), _("остават {t}").format(t=human_span(left, lang))
 
     templates.env.globals.update(
         STATUS_LABELS=STATUS_LABELS, STATUSES=STATUSES, SOURCES=SOURCES, ROLE_LABELS=ROLE_LABELS,
-        EVENT_LABELS=EVENT_LABELS, cfg=cfg, fmt_dt=fmt_dt, sla_state=sla_state, is_staff=is_staff,
+        EVENT_LABELS=EVENT_LABELS, USER_SOURCES=USER_SOURCES, LANGS=LANGS, cfg=cfg, fmt_dt=fmt_dt,
+        is_staff=is_staff,
     )
     templates.env.filters["fromjson"] = lambda v: json.loads(v) if v else {}
 
+    def lang_of(request: Request) -> str:
+        """Interface language: the signed-in user's choice, else the session's, else the system default."""
+        cached = getattr(request.state, "lang", None)
+        if cached:
+            return cached
+        default = norm_lang(cfg["server"].get("default_language"))
+        lang = norm_lang(request.session.get("lang"), default)
+        uid = request.session.get("uid")
+        if uid:
+            row = s.db.one("SELECT lang FROM users WHERE id=?", (uid,))
+            if row and row["lang"]:
+                lang = norm_lang(row["lang"], default)
+        request.state.lang = lang
+        return lang
+
+    def T(request: Request):
+        return gettext(lang_of(request))
+
     def render(request: Request, name: str, user=None, status_code: int = 200, **ctx):
         flash = request.session.pop("flash", None)
+        lang = lang_of(request)
+        helpers = {
+            "_": gettext(lang),
+            "lang": lang,
+            "cat": lambda c: category_label(cfg, c, lang),
+            "sla_name": lambda p: sla_name(cfg, p, lang),
+            "sla_state": lambda t, w: sla_state(t, w, lang),
+            "fmt_hours": lambda h: fmt_hours(h, lang),
+            "source_label": lambda k: gettext(lang)(SOURCES.get(k, k)),
+        }
         return templates.TemplateResponse(
-            request, name, {"user": user, "csrf": csrf_token(request.session), "flash": flash, **ctx},
+            request, name, {"user": user, "csrf": csrf_token(request.session), "flash": flash, **helpers, **ctx},
             status_code=status_code)
 
     def flash(request: Request, msg: str, kind: str = "ok"):
-        request.session["flash"] = {"msg": msg, "kind": kind}
+        """msg is the Bulgarian source text, already .format()-ed values are not allowed here - use flash_t."""
+        request.session["flash"] = {"msg": T(request)(msg), "kind": kind}
+
+    def flash_t(request: Request, msg: str, kind: str = "ok", **values):
+        request.session["flash"] = {"msg": T(request)(msg).format(**values), "kind": kind}
 
     @app.exception_handler(Redirect)
     async def _redirect(_req, exc: Redirect):
@@ -139,25 +167,28 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     def require_staff(request: Request):
         u = require_user(request)
         if not is_staff(u):
-            raise HTTPException(403, "Само за ИТ")
+            raise HTTPException(403, T(request)("Само за ИТ"))
         return u
 
     def require_admin(request: Request):
         u = require_user(request)
         if u["role"] != "admin":
-            raise HTTPException(403, "Само за администратори")
+            raise HTTPException(403, T(request)("Само за администратори"))
         return u
 
     def csrf(request: Request, token: str | None):
         if not check_csrf(request.session, token):
-            raise HTTPException(400, "Невалидна форма (CSRF) - презаредете страницата")
+            raise HTTPException(400, T(request)("Невалидна форма (CSRF) - презаредете страницата"))
 
     def safe_next(nxt: str | None) -> str:
         return nxt if nxt and nxt.startswith("/") and not nxt.startswith("//") else "/"
 
     def sign_in(request: Request, user):
+        lang = request.session.get("lang")
         request.session.clear()
         request.session["uid"] = user["id"]
+        if lang and not user["lang"]:
+            s.db.run("UPDATE users SET lang=? WHERE id=?", (lang, user["id"]))
         s.auth.touch_login(user["id"])
 
     # ---- auth pages ------------------------------------------------------------------------
@@ -205,6 +236,15 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         csrf(request, csrf_t)
         request.session.clear()
         return RedirectResponse("/login", 303)
+
+    @app.get("/lang/{code}")
+    def set_language(request: Request, code: str, next: str = "/"):
+        code = norm_lang(code)
+        request.session["lang"] = code
+        uid = request.session.get("uid")
+        if uid:
+            s.db.run("UPDATE users SET lang=? WHERE id=?", (code, uid))
+        return RedirectResponse(safe_next(next), 303)
 
     # ---- tickets ---------------------------------------------------------------------------
 
@@ -273,14 +313,14 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         for f in files or []:
             if f.filename:
                 s.tickets.add_attachment(t["id"], f.filename, await f.read(), f.content_type)
-        flash(request, f"Заявка {t['number']} е регистрирана.")
+        flash_t(request, "Заявка {n} е регистрирана.", n=t["number"])
         return RedirectResponse(f"/tickets/{t['id']}", 303)
 
     def load_ticket(request: Request, ticket_id: int):
         u = require_user(request)
         t = s.tickets.get(ticket_id)
         if not t or not s.tickets.can_view(u, t):
-            raise HTTPException(404, "Няма такава заявка")
+            raise HTTPException(404, T(request)("Няма такава заявка"))
         return u, t
 
     @app.get("/tickets/{ticket_id}", response_class=HTMLResponse)
@@ -382,7 +422,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     @app.post("/admin/users")
     def admin_user_create(request: Request, name: str = Form(...), email: str = Form(""), username: str = Form(""),
                           role: str = Form("requester"), password: str = Form(""), department: str = Form(""),
-                          phone: str = Form(""), csrf_t: str = Form(None, alias="csrf")):
+                          phone: str = Form(""), lang: str = Form(""), csrf_t: str = Form(None, alias="csrf")):
         require_admin(request)
         csrf(request, csrf_t)
         if role not in ROLE_LABELS:
@@ -390,10 +430,12 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         if email and s.auth.find_by_email(email) or username and s.auth.find_by_username(username):
             flash(request, "Вече има потребител с този имейл или потребителско име.", "error")
         else:
-            s.auth.create_user(name=name.strip(), email=email.strip() or None, username=username.strip() or None,
-                               role=role, password=password or None, department=department.strip(),
-                               phone=phone.strip())
-            flash(request, f"Създаден е потребител {name}.")
+            uid = s.auth.create_user(name=name.strip(), email=email.strip() or None,
+                                     username=username.strip() or None, role=role, password=password or None,
+                                     department=department.strip(), phone=phone.strip())
+            if lang in LANGS:
+                s.db.run("UPDATE users SET lang=? WHERE id=?", (lang, uid))
+            flash_t(request, "Създаден е потребител {name}.", name=name)
         return RedirectResponse("/admin/users", 303)
 
     @app.post("/admin/users/{user_id}")
@@ -431,7 +473,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         require_admin(request)
         csrf(request, csrf_t)
         res = s.intake.handle_message(await raw.read())
-        flash(request, f"Обработено: {res}")
+        flash_t(request, "Обработено: {res}", res=res)
         return RedirectResponse("/admin/outbox", 303)
 
     # ---- desktop agent API -----------------------------------------------------------------
@@ -477,11 +519,13 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         return {"device_token": token, "device_id": did}
 
     @app.get("/api/agent/config")
-    def agent_config(request: Request):
+    def agent_config(request: Request, lang: str = ""):
         device_from(request)
+        lang = norm_lang(lang, norm_lang(cfg["server"].get("default_language")))
         return {"categories": s.cfg.categories,
-                "priorities": [{"id": p, "name": s.cfg["sla"][p]["name"]} for p in s.cfg.priorities if p != "P1"],
-                "base_url": s.cfg["server"]["base_url"]}
+                "category_labels": [category_label(cfg, c, lang) for c in s.cfg.categories],
+                "priorities": [{"id": p, "name": sla_name(cfg, p, lang)} for p in s.cfg.priorities if p != "P1"],
+                "base_url": s.cfg["server"]["base_url"], "lang": lang}
 
     @app.post("/api/agent/heartbeat")
     async def agent_heartbeat(request: Request):
@@ -491,7 +535,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         return {"ok": True}
 
     @app.post("/api/agent/tickets")
-    async def agent_ticket(request: Request, subject: str = Form(...), description: str = Form(""),
+    async def agent_ticket(request: Request, subject: str = Form(...), description: str = Form(""), lang: str = Form(""),
                            category: str = Form(""), priority: str = Form("P3"), username: str = Form(...),
                            display_name: str = Form(""), email: str = Form(""), phone: str = Form(""),
                            info: str = Form("{}"), screenshot: UploadFile | None = File(None)):
@@ -502,6 +546,8 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             info_d = {}
         update_device(d["id"], info_d, request.client.host if request.client else "")
         u = agent_user(username, display_name, email.strip().lower())
+        if lang in LANGS and not u["lang"]:
+            s.db.run("UPDATE users SET lang=? WHERE id=?", (lang, u["id"]))
         if phone.strip() and not u["phone"]:
             s.db.run("UPDATE users SET phone=? WHERE id=?", (phone.strip(), u["id"]))
         t = s.tickets.create(requester_id=u["id"], subject=subject, description=description, category=category,
@@ -512,7 +558,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         return {"id": t["id"], "number": t["number"], "url": f"{s.cfg['server']['base_url'].rstrip('/')}/tickets/{t['id']}"}
 
     @app.get("/api/agent/tickets")
-    def agent_my_tickets(request: Request, username: str):
+    def agent_my_tickets(request: Request, username: str, lang: str = ""):
         device_from(request)
         u = s.auth.find_by_username(username.split("\\")[-1].strip())
         if not u:
@@ -520,7 +566,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         rows = s.db.all("SELECT id, subject, status, created_at, updated_at FROM tickets WHERE requester_id=?"
                         " ORDER BY id DESC LIMIT 20", (u["id"],))
         return {"tickets": [{"id": r["id"], "number": s.tickets.number(r["id"]), "subject": r["subject"],
-                             "status": r["status"], "status_label": STATUS_LABELS[r["status"]],
+                             "status": r["status"],
+                             "status_label": gettext(norm_lang(lang, norm_lang(cfg["server"].get("default_language"))))(
+                                 STATUS_LABELS[r["status"]]),
                              "created": fmt_dt(r["created_at"]), "updated": fmt_dt(r["updated_at"])}
                             for r in rows]}
 

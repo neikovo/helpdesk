@@ -1,15 +1,15 @@
 {% extends "base.html" %}
-{% block title %}Заявки - ИТ Helpdesk{% endblock %}
+{% block title %}{{ _("Заявки") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
 {% block content %}
 <div style="display:flex;justify-content:space-between;align-items:center">
-  <h1>{% if is_staff(user) %}Заявки{% else %}Моите заявки{% endif %}</h1>
-  <a class="btn" href="/tickets/new">+ Нова заявка</a>
+  <h1>{% if is_staff(user) %}{{ _("Заявки") }}{% else %}{{ _("Моите заявки") }}{% endif %}</h1>
+  <a class="btn" href="/tickets/new">+ {{ _("Нова заявка") }}</a>
 </div>
 
 {% if is_staff(user) %}
 <div class="tabs">
-  {% set tabs = [("active", "", "Активни"), ("active", "me", "Моите"), ("active", "none", "Невъзложени"),
-                 ("breached", "", "SLA просрочени"), ("resolved", "", "Решени"), ("", "", "Всички")] %}
+  {% set tabs = [("active", "", _("Активни")), ("active", "me", _("Моите")), ("active", "none", _("Невъзложени")),
+                 ("breached", "", _("SLA просрочени")), ("resolved", "", _("Решени")), ("", "", _("Всички"))] %}
   {% for st, asg, label in tabs %}
     <a href="/tickets?status={{ st }}&assignee={{ asg }}" class="{{ 'on' if f.status == st and f.assignee == asg and not f.priority and not f.category and not f.q and not f.source }}">{{ label }}</a>
   {% endfor %}
@@ -17,60 +17,60 @@
 <form class="filters" method="get">
   <input type="hidden" name="sort" value="{{ f.sort }}"><input type="hidden" name="dir" value="{{ f.dir }}">
   <select name="status">
-    <option value="">Всички статуси</option>
-    <option value="active" {{ 'selected' if f.status == 'active' }}>Активни</option>
-    <option value="breached" {{ 'selected' if f.status == 'breached' }}>SLA просрочени</option>
-    {% for st in STATUSES %}<option value="{{ st }}" {{ 'selected' if f.status == st }}>{{ STATUS_LABELS[st] }}</option>{% endfor %}
+    <option value="">{{ _("Всички статуси") }}</option>
+    <option value="active" {{ 'selected' if f.status == 'active' }}>{{ _("Активни") }}</option>
+    <option value="breached" {{ 'selected' if f.status == 'breached' }}>{{ _("SLA просрочени") }}</option>
+    {% for st in STATUSES %}<option value="{{ st }}" {{ 'selected' if f.status == st }}>{{ _(STATUS_LABELS[st]) }}</option>{% endfor %}
   </select>
   <select name="assignee">
-    <option value="">Всички отговорници</option>
-    <option value="me" {{ 'selected' if f.assignee == 'me' }}>Аз</option>
-    <option value="none" {{ 'selected' if f.assignee == 'none' }}>Невъзложени</option>
+    <option value="">{{ _("Всички отговорници") }}</option>
+    <option value="me" {{ 'selected' if f.assignee == 'me' }}>{{ _("Аз") }}</option>
+    <option value="none" {{ 'selected' if f.assignee == 'none' }}>{{ _("Невъзложени") }}</option>
     {% for s in staff %}<option value="{{ s.id }}" {{ 'selected' if f.assignee == s.id|string }}>{{ s.name }}</option>{% endfor %}
   </select>
   <select name="priority">
-    <option value="">Всички приоритети</option>
-    {% for p in cfg.priorities %}<option value="{{ p }}" {{ 'selected' if f.priority == p }}>{{ p }} - {{ cfg.sla[p].name }}</option>{% endfor %}
+    <option value="">{{ _("Всички приоритети") }}</option>
+    {% for p in cfg.priorities %}<option value="{{ p }}" {{ 'selected' if f.priority == p }}>{{ p }} - {{ sla_name(p) }}</option>{% endfor %}
   </select>
   <select name="category">
-    <option value="">Всички категории</option>
-    {% for c in cfg.categories %}<option {{ 'selected' if f.category == c }}>{{ c }}</option>{% endfor %}
+    <option value="">{{ _("Всички категории") }}</option>
+    {% for c in cfg.categories %}<option value="{{ c }}" {{ 'selected' if f.category == c }}>{{ cat(c) }}</option>{% endfor %}
   </select>
   <select name="source">
-    <option value="">Всички канали</option>
-    {% for k, l in SOURCES.items() %}<option value="{{ k }}" {{ 'selected' if f.source == k }}>{{ l }}</option>{% endfor %}
+    <option value="">{{ _("Всички канали") }}</option>
+    {% for k, l in SOURCES.items() %}<option value="{{ k }}" {{ 'selected' if f.source == k }}>{{ _(l) }}</option>{% endfor %}
   </select>
-  <input type="search" name="q" value="{{ f.q }}" placeholder="Търсене: тема, потребител, номер">
-  <button class="btn sec">Филтрирай</button>
-  {% if f.assignee or f.priority or f.category or f.q or f.source or f.sort %}<a href="/tickets?status={{ f.status }}" class="small">изчисти</a>{% endif %}
+  <input type="search" name="q" value="{{ f.q }}" placeholder="{{ _('Търсене: тема, потребител, номер') }}">
+  <button class="btn sec">{{ _("Филтрирай") }}</button>
+  {% if f.assignee or f.priority or f.category or f.q or f.source or f.sort %}<a href="/tickets?status={{ f.status }}" class="small">{{ _("изчисти") }}</a>{% endif %}
 </form>
 {% endif %}
 
 <div class="panel" style="padding:0">
 {% if tickets %}
 <table>
-  {% macro th(col, label) %}<th><a class="sort {{ 'on' if f.sort == col }}" href="{{ sort_url(col) }}" title="Подреди">{{ label }}<span class="arr">{{ ('▼' if f.dir == 'desc' else '▲') if f.sort == col else '↕' }}</span></a></th>{% endmacro %}
+  {% macro th(col, label) %}<th><a class="sort {{ 'on' if f.sort == col }}" href="{{ sort_url(col) }}" title="{{ _('Подреди') }}">{{ label }}<span class="arr">{{ ('▼' if f.dir == 'desc' else '▲') if f.sort == col else '↕' }}</span></a></th>{% endmacro %}
   <thead><tr>
-    {{ th('number', '№') }}{{ th('subject', 'Тема') }}{% if is_staff(user) %}{{ th('requester', 'Подател') }}{% endif %}
-    {{ th('priority', 'Пр.') }}{{ th('status', 'Статус') }}
-    {% if is_staff(user) %}{{ th('assignee', 'Отговорник') }}{{ th('sla', 'SLA') }}{% endif %}{{ th('created', 'Създадена') }}
+    {{ th('number', '№') }}{{ th('subject', _('Тема')) }}{% if is_staff(user) %}{{ th('requester', _('Подател')) }}{% endif %}
+    {{ th('priority', _('Пр.')) }}{{ th('status', _('Статус')) }}
+    {% if is_staff(user) %}{{ th('assignee', _('Отговорник')) }}{{ th('sla', 'SLA') }}{% endif %}{{ th('created', _('Създадена')) }}
   </tr></thead>
   <tbody>
   {% for t in tickets %}
     <tr>
       <td><a href="/tickets/{{ t.id }}"><b>{{ t.number }}</b></a></td>
-      <td><a href="/tickets/{{ t.id }}">{{ t.subject }}</a><div class="small muted">{{ t.category }} · {{ SOURCES[t.source] }}</div></td>
+      <td><a href="/tickets/{{ t.id }}">{{ t.subject }}</a><div class="small muted">{{ cat(t.category) }} · {{ _(SOURCES[t.source]) }}</div></td>
       {% if is_staff(user) %}<td>{{ t.requester_name }}<div class="small muted">{{ t.requester_department }}</div></td>{% endif %}
       <td><span class="pr pr-{{ t.priority }}">{{ t.priority }}</span></td>
-      <td><span class="badge st-{{ t.status }}">{{ STATUS_LABELS[t.status] }}</span></td>
+      <td><span class="badge st-{{ t.status }}">{{ _(STATUS_LABELS[t.status]) }}</span></td>
       {% if is_staff(user) %}
       <td>{{ t.assignee_name or '—' }}</td>
       <td>
         {% if t.status not in ('resolved', 'closed') %}
           {% set rs, rt = sla_state(t, 'resolve') %}
-          {% if not t.first_response_at %}{% set ps, pt = sla_state(t, 'response') %}<div class="sla sla-{{ ps }}">реакция: {{ pt }}</div>{% endif %}
-          <div class="sla sla-{{ rs }}">решаване: {{ rt }}</div>
-        {% else %}<span class="sla {{ 'sla-breach' if t.resolve_breached else 'sla-done' }}">{{ 'просрочена' if t.resolve_breached else 'в срок' }}</span>{% endif %}
+          {% if not t.first_response_at %}{% set ps, pt = sla_state(t, 'response') %}<div class="sla sla-{{ ps }}">{{ _("реакция") }}: {{ pt }}</div>{% endif %}
+          <div class="sla sla-{{ rs }}">{{ _("решаване") }}: {{ rt }}</div>
+        {% else %}<span class="sla {{ 'sla-breach' if t.resolve_breached else 'sla-done' }}">{{ _('просрочена') if t.resolve_breached else _('в срок') }}</span>{% endif %}
       </td>
       {% endif %}
       <td class="small">{{ fmt_dt(t.created_at) }}</td>
@@ -79,7 +79,7 @@
   </tbody>
 </table>
 {% else %}
-<div class="empty">Няма заявки.</div>
+<div class="empty">{{ _("Няма заявки.") }}</div>
 {% endif %}
 </div>
 {% endblock %}

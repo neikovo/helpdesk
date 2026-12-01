@@ -15,6 +15,13 @@ header.top nav a { color: #c9d6ee; padding: 8px 12px; border-radius: 6px; }
 header.top nav a:hover, header.top nav a.on { background: rgba(255,255,255,.12); color: #fff; text-decoration: none; }
 header.top .who { color: #c9d6ee; font-size: 13px; display: flex; align-items: center; gap: 10px; }
 header.top .who button { background: none; border: 1px solid #4a5f85; color: #c9d6ee; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+.langs { display: inline-flex; border: 1px solid #4a5f85; border-radius: 6px; overflow: hidden; }
+.langs a { color: #c9d6ee; padding: 3px 8px; font-size: 12px; font-weight: 600; }
+.langs a.on { background: rgba(255,255,255,.18); color: #fff; }
+.langs a:hover { text-decoration: none; background: rgba(255,255,255,.1); }
+.langs.light { border-color: var(--line); background: #fff; }
+.langs.light a { color: var(--muted); }
+.langs.light a.on { background: var(--brand); color: #fff; }
 main { max-width: 1280px; margin: 24px auto; padding: 0 24px; }
 h1 { font-size: 22px; margin: 0 0 16px; }
 h2 { font-size: 16px; margin: 0 0 12px; }

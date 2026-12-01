@@ -16,6 +16,14 @@ copy config.example.toml config.toml        # редактирайте при н
 Демо данни: `helpdesk demo` (admin@demo.local / admin, ИТ: petar.it@demo.local / demo).
 Тестове: `.venv\Scripts\python -m pytest`.
 
+## Езици (BG / EN)
+
+Всеки избира език с бутоните **BG | EN** горе вдясно (и на страницата за вход); изборът се пази в акаунта.
+Имейлите се пишат на езика на получателя. Езикът по подразбиране е `default_language` в `[server]`.
+Категориите и приоритетите се пазят на български; английските им имена са в `[categories] en = [...]` и
+`name_en` в `[sla.Px]`. Агентът е на езика на Windows, освен ако в `agent.toml` има `language = "en"` / `"bg"`.
+Преводите са в `helpdesk/i18n_en.py` (ключът е българският текст); `tests/test_i18n.py` гърми, ако липсва превод.
+
 ## Как постъпват заявките
 
 | Канал | Как |

@@ -1,24 +1,24 @@
 {% extends "base.html" %}
-{% block title %}Компютри - ИТ Helpdesk{% endblock %}
+{% block title %}{{ _("Компютри") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
 {% block content %}
-<h1>Компютри с агент</h1>
+<h1>{{ _("Компютри с агент") }}</h1>
 <div class="panel" style="padding:0">
 <table>
-  <thead><tr><th>Компютър</th><th>Последен потребител</th><th>IP</th><th>ОС</th><th>Хардуер</th><th>Последно видян</th><th>Заявки</th></tr></thead>
+  <thead><tr><th>{{ _("Компютър") }}</th><th>{{ _("Последен потребител") }}</th><th>IP</th><th>{{ _("ОС") }}</th><th>{{ _("Хардуер") }}</th><th>{{ _("Последно видян") }}</th><th>{{ _("Заявки") }}</th></tr></thead>
   <tbody>
   {% for d in devices %}
   {% set info = d.info_json|fromjson %}
   <tr>
-    <td><b>{{ d.hostname }}</b><div class="small muted">от {{ fmt_dt(d.enrolled_at, False) }}</div></td>
+    <td><b>{{ d.hostname }}</b><div class="small muted">{{ _("от") }} {{ fmt_dt(d.enrolled_at, False) }}</div></td>
     <td>{{ d.last_user }}</td>
     <td>{{ d.ip }}</td>
     <td class="small">{{ d.os }}</td>
-    <td class="small">{{ info.cpu or '' }}{% if info.ram_gb %}<br>{{ info.ram_gb }} GB RAM{% endif %}{% if info.disks %}<br>{% for dk in info.disks %}{{ dk.mount }} {{ dk.free_gb }}/{{ dk.total_gb }} GB свободни{{ ', ' if not loop.last }}{% endfor %}{% endif %}</td>
+    <td class="small">{{ info.cpu or '' }}{% if info.ram_gb %}<br>{{ info.ram_gb }} GB RAM{% endif %}{% if info.disks %}<br>{% for dk in info.disks %}{{ _("{m} {free}/{total} GB свободни").format(m=dk.mount, free=dk.free_gb, total=dk.total_gb) }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}</td>
     <td class="small">{{ fmt_dt(d.last_seen_at) }}</td>
     <td><a href="/tickets?q={{ d.hostname }}">{{ d.ticket_n }}</a></td>
   </tr>
   {% else %}
-  <tr><td colspan="7" class="empty">Още няма компютри. Инсталирайте агента (виж README).</td></tr>
+  <tr><td colspan="7" class="empty">{{ _("Още няма компютри. Инсталирайте агента (виж README).") }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

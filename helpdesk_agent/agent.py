@@ -24,6 +24,7 @@ import webbrowser
 from pathlib import Path
 
 from . import sysinfo
+from .i18n import _, get_lang, set_lang
 
 APP = "HelpdeskAgent"
 HEARTBEAT_SECONDS = 15 * 60
@@ -104,14 +105,14 @@ class Client:
             return fn()
 
     def config(self) -> dict:
-        return self.call(lambda: self._req("GET", "/api/agent/config"))
+        return self.call(lambda: self._req("GET", "/api/agent/config?" + urllib.parse.urlencode({"lang": get_lang()})))
 
     def heartbeat(self) -> None:
         info = sysinfo.collect(self.host, slow=False)
         self.call(lambda: self._json("POST", "/api/agent/heartbeat", {"info": info}))
 
     def my_tickets(self, username: str) -> list[dict]:
-        q = urllib.parse.urlencode({"username": username})
+        q = urllib.parse.urlencode({"username": username, "lang": get_lang()})
         return self.call(lambda: self._req("GET", f"/api/agent/tickets?{q}"))["tickets"]
 
     def submit(self, fields: dict, screenshot_png: bytes | None) -> dict:
@@ -151,7 +152,7 @@ class AgentUI:
         self.client = client
         self.root = tk.Tk()
         self.root.withdraw()
-        self.root.title("ИТ Helpdesk")
+        self.root.title(_("ИТ Helpdesk"))
         self.jobs: queue.Queue = queue.Queue()
         self.cfg_cache: dict | None = None
         self.root.after(200, self._pump)
@@ -173,7 +174,8 @@ class AgentUI:
             try:
                 self.cfg_cache = self.client.config()
             except Exception:  # noqa: BLE001
-                self.cfg_cache = {"categories": ["Друго"], "priorities": [{"id": "P3", "name": "Нормален"}]}
+                self.cfg_cache = {"categories": ["Друго"], "category_labels": [_("Друго")],
+                                  "priorities": [{"id": "P3", "name": _("Нормален")}]}
         return self.cfg_cache
 
     def open_form(self):
@@ -184,30 +186,32 @@ class AgentUI:
         scfg = self._server_cfg()
 
         w = tk.Toplevel(self.root)
-        w.title("Подай ИТ заявка")
+        w.title(_("Подай ИТ заявка"))
         w.geometry("560x600")
         w.attributes("-topmost", True)
         w.after(500, lambda: w.attributes("-topmost", False))
         frm = ttk.Frame(w, padding=14)
         frm.pack(fill="both", expand=True)
-        ttk.Label(frm, text="Подай заявка към ИТ", font=("Segoe UI", 14, "bold")).pack(anchor="w")
+        ttk.Label(frm, text=_("Подай заявка към ИТ"), font=("Segoe UI", 14, "bold")).pack(anchor="w")
         ttk.Label(frm, text=f"{info['display_name'] or info['user']} · {info['hostname']} · {info['ip']}",
                   foreground="#667085").pack(anchor="w", pady=(0, 8))
 
-        ttk.Label(frm, text="Кратко описание *").pack(anchor="w")
+        ttk.Label(frm, text=_("Кратко описание *")).pack(anchor="w")
         subj = ttk.Entry(frm)
         subj.pack(fill="x")
         subj.focus_set()
-        ttk.Label(frm, text="Подробности").pack(anchor="w", pady=(8, 0))
+        ttk.Label(frm, text=_("Подробности")).pack(anchor="w", pady=(8, 0))
         desc = tk.Text(frm, height=9, wrap="word", font=("Segoe UI", 10))
         desc.pack(fill="both", expand=True)
 
         row = ttk.Frame(frm)
         row.pack(fill="x", pady=(8, 0))
-        ttk.Label(row, text="Категория").grid(row=0, column=0, sticky="w")
-        ttk.Label(row, text="Спешност").grid(row=0, column=1, sticky="w", padx=(10, 0))
-        cat = ttk.Combobox(row, values=scfg["categories"], state="readonly")
-        cat.set(scfg["categories"][-1])
+        ttk.Label(row, text=_("Категория")).grid(row=0, column=0, sticky="w")
+        ttk.Label(row, text=_("Спешност")).grid(row=0, column=1, sticky="w", padx=(10, 0))
+        cat_values = scfg["categories"]
+        cat_labels = scfg.get("category_labels") or cat_values
+        cat = ttk.Combobox(row, values=cat_labels, state="readonly")
+        cat.set(cat_labels[-1])
         cat.grid(row=1, column=0, sticky="ew")
         pr_vals = [f"{p['id']} - {p['name']}" for p in scfg["priorities"]]
         pr = ttk.Combobox(row, values=pr_vals, state="readonly")
@@ -218,8 +222,8 @@ class AgentUI:
 
         row2 = ttk.Frame(frm)
         row2.pack(fill="x", pady=(8, 0))
-        ttk.Label(row2, text="Телефон за връзка").grid(row=0, column=0, sticky="w")
-        ttk.Label(row2, text="Имейл").grid(row=0, column=1, sticky="w", padx=(10, 0))
+        ttk.Label(row2, text=_("Телефон за връзка")).grid(row=0, column=0, sticky="w")
+        ttk.Label(row2, text=_("Имейл")).grid(row=0, column=1, sticky="w", padx=(10, 0))
         phone = ttk.Entry(row2)
         phone.grid(row=1, column=0, sticky="ew")
         email = ttk.Entry(row2)
@@ -229,27 +233,28 @@ class AgentUI:
         row2.columnconfigure(1, weight=1)
 
         attach = tk.BooleanVar(value=shot is not None)
-        cb = ttk.Checkbutton(frm, text="Приложи снимка на екрана", variable=attach)
+        cb = ttk.Checkbutton(frm, text=_("Приложи снимка на екрана"), variable=attach)
         cb.pack(anchor="w", pady=(8, 0))
         if shot is None:
             cb.state(["disabled"])
-        ttk.Label(frm, text="Към заявката автоматично се добавят името на компютъра, IP, ОС и хардуер.",
+        ttk.Label(frm, text=_("Към заявката автоматично се добавят името на компютъра, IP, ОС и хардуер."),
                   foreground="#667085", font=("Segoe UI", 8)).pack(anchor="w")
 
         btns = ttk.Frame(frm)
         btns.pack(fill="x", pady=(12, 0))
-        send = ttk.Button(btns, text="Изпрати")
+        send = ttk.Button(btns, text=_("Изпрати"))
         send.pack(side="right")
-        ttk.Button(btns, text="Отказ", command=w.destroy).pack(side="right", padx=6)
+        ttk.Button(btns, text=_("Отказ"), command=w.destroy).pack(side="right", padx=6)
 
         def do_send():
             if not subj.get().strip():
-                messagebox.showwarning("ИТ Helpdesk", "Моля, опишете накратко проблема.", parent=w)
+                messagebox.showwarning(_("ИТ Helpdesk"), _("Моля, опишете накратко проблема."), parent=w)
                 return
             send.state(["disabled"])
             fields = {
                 "subject": subj.get().strip(), "description": desc.get("1.0", "end").strip(),
-                "category": cat.get(), "priority": pr.get().split(" ")[0],
+                "category": cat_values[cat_labels.index(cat.get())] if cat.get() in cat_labels else "",
+                "priority": pr.get().split(" ")[0], "lang": get_lang(),
                 "username": info["user"], "display_name": info["display_name"],
                 "email": email.get().strip(), "phone": phone.get().strip(),
                 "info": json.dumps(info, ensure_ascii=False),
@@ -259,13 +264,15 @@ class AgentUI:
             def worker():
                 try:
                     res = self.client.submit(fields, png)
-                    self.post(lambda: (w.destroy(), messagebox.showinfo(
-                        "ИТ Helpdesk", f"Заявката е приета под номер {res['number']}.\n"
-                                       "ИТ отделът ще се свърже с вас.")))
+                    msg = (_("Заявката е приета под номер {n}.").format(n=res["number"]) + "\n"
+                           + _("ИТ отделът ще се свърже с вас."))
+                    self.post(lambda: (w.destroy(), messagebox.showinfo(_("ИТ Helpdesk"), msg)))
                 except Exception as e:  # noqa: BLE001
-                    self.post(lambda: (send.state(["!disabled"]), messagebox.showerror(
-                        "ИТ Helpdesk", f"Неуспешно изпращане:\n{e}\n\nОпитайте отново или се обадете на ИТ.",
-                        parent=w)))
+                    # capture now: `e` is unbound once the except block ends, before the lambda runs
+                    err = (f"{_('Неуспешно изпращане:')}\n{e}\n\n"
+                           f"{_('Опитайте отново или се обадете на ИТ.')}")
+                    self.post(lambda: (send.state(["!disabled"]),
+                                       messagebox.showerror(_("ИТ Helpdesk"), err, parent=w)))
             threading.Thread(target=worker, daemon=True).start()
 
         send.configure(command=do_send)
@@ -278,13 +285,13 @@ class AgentUI:
         try:
             rows = self.client.my_tickets(user)
         except Exception as e:  # noqa: BLE001
-            messagebox.showerror("ИТ Helpdesk", f"Няма връзка със сървъра:\n{e}")
+            messagebox.showerror(_("ИТ Helpdesk"), _("Няма връзка със сървъра:") + f"\n{e}")
             return
         w = tk.Toplevel(self.root)
-        w.title("Моите ИТ заявки")
+        w.title(_("Моите ИТ заявки"))
         w.geometry("640x360")
         tv = ttk.Treeview(w, columns=("n", "s", "st", "u"), show="headings")
-        for col, txt, width in (("n", "Номер", 90), ("s", "Тема", 300), ("st", "Статус", 110), ("u", "Обновена", 120)):
+        for col, txt, width in (("n", _("Номер"), 90), ("s", _("Тема"), 300), ("st", _("Статус"), 110), ("u", _("Обновена"), 120)):
             tv.heading(col, text=txt)
             tv.column(col, width=width, anchor="w")
         for r in rows:
@@ -296,9 +303,9 @@ class AgentUI:
             sel = tv.selection()
             webbrowser.open(f"{base}/tickets/{sel[0]}" if sel else base)
         tv.bind("<Double-1>", open_web)
-        ttk.Button(w, text="Отвори в браузъра", command=open_web).pack(pady=(0, 8))
+        ttk.Button(w, text=_("Отвори в браузъра"), command=open_web).pack(pady=(0, 8))
         if not rows:
-            ttk.Label(w, text="Нямате заявки.").place(relx=0.5, rely=0.4, anchor="center")
+            ttk.Label(w, text=_("Нямате заявки.")).place(relx=0.5, rely=0.4, anchor="center")
 
     def run(self):
         self.root.mainloop()
@@ -334,6 +341,7 @@ def main(argv=None):
         print(json.dumps(sysinfo.collect(), ensure_ascii=False, indent=2))
         return
     cfg = load_agent_config(args.config)
+    set_lang(cfg.get("language"))  # "bg" | "en"; empty = Windows display language
     client = Client(cfg["server_url"], cfg.get("enrollment_key", ""))
     ui = AgentUI(client)
 
@@ -357,12 +365,12 @@ def main(argv=None):
         import pystray
     except ImportError:
         raise SystemExit("За --tray е нужен pystray (pip install pystray pillow)")
-    icon = pystray.Icon(APP, make_icon_image(), "ИТ Helpdesk", menu=pystray.Menu(
-        pystray.MenuItem("Подай ИТ заявка", lambda: ui.post(ui.open_form), default=True),
-        pystray.MenuItem("Моите заявки", lambda: ui.post(ui.open_list)),
-        pystray.MenuItem("Отвори портала", lambda: webbrowser.open(client.base)),
+    icon = pystray.Icon(APP, make_icon_image(), _("ИТ Helpdesk"), menu=pystray.Menu(
+        pystray.MenuItem(_("Подай ИТ заявка"), lambda: ui.post(ui.open_form), default=True),
+        pystray.MenuItem(_("Моите заявки"), lambda: ui.post(ui.open_list)),
+        pystray.MenuItem(_("Отвори портала"), lambda: webbrowser.open(client.base)),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Изход", lambda: (icon.stop(), ui.post(ui.root.quit))),
+        pystray.MenuItem(_("Изход"), lambda: (icon.stop(), ui.post(ui.root.quit))),
     ))
     icon.run_detached()
     ui.run()

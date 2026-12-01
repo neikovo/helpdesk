@@ -1,32 +1,32 @@
 {% extends "base.html" %}
-{% block title %}Табло - ИТ Helpdesk{% endblock %}
+{% block title %}{{ _("Табло") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
 {% block content %}
 <div style="display:flex;justify-content:space-between;align-items:center">
-  <h1>Табло</h1>
+  <h1>{{ _("Табло") }}</h1>
   <div class="tabs" style="margin:0">
-    {% for n, l in [(7, '7 дни'), (30, '30 дни'), (90, '90 дни'), (365, '1 година')] %}
+    {% for n, l in [(7, _('7 дни')), (30, _('30 дни')), (90, _('90 дни')), (365, _('1 година'))] %}
       <a href="/dashboard?days={{ n }}" class="{{ 'on' if d.days == n }}">{{ l }}</a>
     {% endfor %}
   </div>
 </div>
 
 <div class="kpis">
-  <a class="kpi" href="/tickets?status=active"><div class="l">Активни сега</div><div class="v">{{ d.active_total }}</div></a>
-  <a class="kpi" href="/tickets?status=active&assignee=none"><div class="l">Невъзложени</div><div class="v">{{ d.unassigned }}</div></a>
-  <a class="kpi {{ 'bad' if d.breached_open }}" href="/tickets?status=breached"><div class="l">SLA просрочени (активни)</div><div class="v">{{ d.breached_open }}</div></a>
-  <div class="kpi"><div class="l">Нови за периода</div><div class="v">{{ d.created_n }}</div></div>
-  <div class="kpi"><div class="l">Решени от тях</div><div class="v">{{ d.resolved_n }}</div></div>
-  <div class="kpi"><div class="l">Средна реакция</div><div class="v">{{ d.avg_response }}</div></div>
-  <div class="kpi"><div class="l">Средно решаване</div><div class="v">{{ d.avg_resolve }}</div></div>
-  <div class="kpi"><div class="l">Решени в SLA срок</div><div class="v">{{ d.sla_pct ~ '%' if d.sla_pct is not none else '-' }}</div></div>
+  <a class="kpi" href="/tickets?status=active"><div class="l">{{ _("Активни сега") }}</div><div class="v">{{ d.active_total }}</div></a>
+  <a class="kpi" href="/tickets?status=active&assignee=none"><div class="l">{{ _("Невъзложени") }}</div><div class="v">{{ d.unassigned }}</div></a>
+  <a class="kpi {{ 'bad' if d.breached_open }}" href="/tickets?status=breached"><div class="l">{{ _("SLA просрочени (активни)") }}</div><div class="v">{{ d.breached_open }}</div></a>
+  <div class="kpi"><div class="l">{{ _("Нови за периода") }}</div><div class="v">{{ d.created_n }}</div></div>
+  <div class="kpi"><div class="l">{{ _("Решени от тях") }}</div><div class="v">{{ d.resolved_n }}</div></div>
+  <div class="kpi"><div class="l">{{ _("Средна реакция") }}</div><div class="v">{{ fmt_hours(d.avg_response) }}</div></div>
+  <div class="kpi"><div class="l">{{ _("Средно решаване") }}</div><div class="v">{{ fmt_hours(d.avg_resolve) }}</div></div>
+  <div class="kpi"><div class="l">{{ _("Решени в SLA срок") }}</div><div class="v">{{ d.sla_pct ~ '%' if d.sla_pct is not none else '-' }}</div></div>
 </div>
 
 <div class="panel">
-  <div style="display:flex;justify-content:space-between"><h2>Постъпили и решени по дни</h2>
-    <div class="legend"><span><i style="background:var(--brand)"></i>постъпили</span><span><i style="background:#4fb286"></i>решени</span></div></div>
+  <div style="display:flex;justify-content:space-between"><h2>{{ _("Постъпили и решени по дни") }}</h2>
+    <div class="legend"><span><i style="background:var(--brand)"></i>{{ _("постъпили") }}</span><span><i style="background:#4fb286"></i>{{ _("решени") }}</span></div></div>
   <div class="trend">
     {% for x in d.trend %}
-    <div class="d" title="{{ x.day }}: {{ x.created }} постъпили, {{ x.resolved }} решени">
+    <div class="d" title="{{ _('{day}: {c} постъпили, {r} решени').format(day=x.day, c=x.created, r=x.resolved) }}">
       <div class="c" style="height:{{ (100 * x.created / d.trend_max)|round(1) }}%"></div>
       <div class="r" style="height:{{ (100 * x.resolved / d.trend_max)|round(1) }}%"></div>
     </div>
@@ -35,39 +35,39 @@
   <div class="trend-axis"><span>{{ d.trend[0].day }}</span><span>{{ d.trend[-1].day }}</span></div>
 </div>
 
-{% macro bars(items, total_key='n') %}
-  {% set mx = (items|map(attribute=total_key)|max) if items else 1 %}
+{% macro bars(items, label) %}
+  {% set mx = (items|map(attribute='n')|max) if items else 1 %}
   <div class="bars">
   {% for i in items %}
-    <div class="b"><span>{{ SOURCES.get(i.k, i.k) }}</span><div class="track"><div class="fill" style="width:{{ (100 * i[total_key] / (mx or 1))|round(1) }}%"></div></div><b>{{ i[total_key] }}</b></div>
-  {% else %}<div class="muted small">Няма данни</div>{% endfor %}
+    <div class="b"><span>{{ label(i.k) }}</span><div class="track"><div class="fill" style="width:{{ (100 * i.n / (mx or 1))|round(1) }}%"></div></div><b>{{ i.n }}</b></div>
+  {% else %}<div class="muted small">{{ _("Няма данни") }}</div>{% endfor %}
   </div>
 {% endmacro %}
 
 <div class="grid2">
-  <div class="panel"><h2>Активни по приоритет</h2>
+  <div class="panel"><h2>{{ _("Активни по приоритет") }}</h2>
     <div class="bars">
-    {% set mx = d.open_by_priority|map(attribute=2)|max %}
-    {% for p, name, n in d.open_by_priority %}
-      <div class="b"><span><span class="pr pr-{{ p }}">{{ p }}</span> {{ name }}</span><div class="track"><div class="fill" style="width:{{ (100 * n / (mx or 1))|round(1) }}%;background:var(--p{{ p[1] }})"></div></div><b>{{ n }}</b></div>
+    {% set mx = d.open_by_priority|map(attribute=1)|max %}
+    {% for p, n in d.open_by_priority %}
+      <div class="b"><span><span class="pr pr-{{ p }}">{{ p }}</span> {{ sla_name(p) }}</span><div class="track"><div class="fill" style="width:{{ (100 * n / (mx or 1))|round(1) }}%;background:var(--p{{ p[1] }})"></div></div><b>{{ n }}</b></div>
     {% endfor %}
     </div>
   </div>
-  <div class="panel"><h2>По статус (всички)</h2>
+  <div class="panel"><h2>{{ _("По статус (всички)") }}</h2>
     <div class="bars">
     {% set mx = d.by_status.values()|max %}
     {% for k, n in d.by_status.items() %}
-      <div class="b"><span>{{ k }}</span><div class="track"><div class="fill" style="width:{{ (100 * n / (mx or 1))|round(1) }}%"></div></div><b>{{ n }}</b></div>
+      <div class="b"><span>{{ _(STATUS_LABELS[k]) }}</span><div class="track"><div class="fill" style="width:{{ (100 * n / (mx or 1))|round(1) }}%"></div></div><b>{{ n }}</b></div>
     {% endfor %}
     </div>
   </div>
-  <div class="panel"><h2>По категория</h2>{{ bars(d.by_category) }}</div>
-  <div class="panel"><h2>По канал</h2>{{ bars(d.by_source) }}</div>
-  <div class="panel"><h2>По отдел (топ 10)</h2>{{ bars(d.by_department) }}</div>
-  <div class="panel"><h2>Натовареност на ИТ</h2>
-    <table><thead><tr><th>Служител</th><th>Активни</th><th>Решени за периода</th></tr></thead><tbody>
-    {% for a in d.by_assignee %}<tr><td>{{ a.k }}</td><td>{{ a.open_n }}</td><td>{{ a.resolved_n }}</td></tr>
-    {% else %}<tr><td colspan="3" class="muted">Няма данни</td></tr>{% endfor %}
+  <div class="panel"><h2>{{ _("По категория") }}</h2>{{ bars(d.by_category, cat) }}</div>
+  <div class="panel"><h2>{{ _("По канал") }}</h2>{{ bars(d.by_source, source_label) }}</div>
+  <div class="panel"><h2>{{ _("По отдел (топ 10)") }}</h2>{{ bars(d.by_department, _) }}</div>
+  <div class="panel"><h2>{{ _("Натовареност на ИТ") }}</h2>
+    <table><thead><tr><th>{{ _("Служител") }}</th><th>{{ _("Активни") }}</th><th>{{ _("Решени за периода") }}</th></tr></thead><tbody>
+    {% for a in d.by_assignee %}<tr><td>{{ _(a.k) }}</td><td>{{ a.open_n }}</td><td>{{ a.resolved_n }}</td></tr>
+    {% else %}<tr><td colspan="3" class="muted">{{ _("Няма данни") }}</td></tr>{% endfor %}
     </tbody></table>
   </div>
 </div>

@@ -10,6 +10,8 @@ secret_key = ""
 data_dir = "data"
 # Ticket number prefix: HD-000123
 ticket_prefix = "HD"
+# Interface language for people who have not picked one: "bg" or "en". Everyone can switch in the header.
+default_language = "bg"
 
 [auth]
 # Local e-mail + password accounts.
@@ -57,23 +59,29 @@ poll_seconds = 60
 # Desktop agents enrol with this key and then use their own device token.
 enrollment_key = "change-me"
 
-# SLA targets in hours (calendar hours), per priority.
+# SLA targets in hours (calendar hours), per priority. name_en = English label.
 [sla.P1]
 name = "Критичен"
+name_en = "Critical"
 response_hours = 0.5
 resolve_hours = 4
 [sla.P2]
 name = "Висок"
+name_en = "High"
 response_hours = 2
 resolve_hours = 8
 [sla.P3]
 name = "Нормален"
+name_en = "Normal"
 response_hours = 8
 resolve_hours = 40
 [sla.P4]
 name = "Нисък"
+name_en = "Low"
 response_hours = 24
 resolve_hours = 120
 
 [categories]
 list = ["Хардуер", "Софтуер", "Мрежа / интернет", "Принтер", "Имейл / Outlook", "Достъп / пароли", "Телефония", "Друго"]
+# English labels, same order (stored values stay as in "list").
+en = ["Hardware", "Software", "Network / internet", "Printer", "E-mail / Outlook", "Access / passwords", "Telephony", "Other"]

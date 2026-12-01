@@ -5,17 +5,11 @@ from datetime import timedelta
 
 from .config import Config
 from .db import Database, iso, now, parse
+from .i18n import N_
 from .tickets import ACTIVE_STATUSES, STATUS_LABELS
 
-
-def _fmt_hours(h: float | None) -> str:
-    if h is None:
-        return "-"
-    if h < 1:
-        return f"{round(h * 60)} мин"
-    if h < 48:
-        return f"{h:.1f} ч"
-    return f"{h / 24:.1f} дни"
+NO_DEPARTMENT = N_("(без отдел)")
+UNASSIGNED = N_("(невъзложени)")
 
 
 class Reports:
@@ -53,16 +47,16 @@ class Reports:
         by_source = group("SELECT source k, COUNT(*) n FROM tickets WHERE created_at >= ? GROUP BY source"
                           " ORDER BY n DESC", (since,))
         by_department = group(
-            "SELECT COALESCE(NULLIF(u.department,''),'(без отдел)') k, COUNT(*) n FROM tickets t"
+            "SELECT COALESCE(NULLIF(u.department,''),?) k, COUNT(*) n FROM tickets t"
             " JOIN users u ON u.id=t.requester_id WHERE t.created_at >= ? GROUP BY k ORDER BY n DESC LIMIT 10",
-            (since,))
+            (NO_DEPARTMENT, since,))
         by_assignee = group(
-            "SELECT COALESCE(u.name,'(невъзложени)') k,"
+            "SELECT COALESCE(u.name,?) k,"
             f" SUM(CASE WHEN t.status IN ({act}) THEN 1 ELSE 0 END) open_n,"
             " SUM(CASE WHEN t.resolved_at >= ? THEN 1 ELSE 0 END) resolved_n"
             " FROM tickets t LEFT JOIN users u ON u.id=t.assignee_id GROUP BY k"
             " HAVING open_n > 0 OR resolved_n > 0 ORDER BY open_n DESC",
-            (*ACTIVE_STATUSES, since))
+            (UNASSIGNED, *ACTIVE_STATUSES, since))
 
         # Daily created/resolved for the trend chart.
         start = (now() - timedelta(days=days - 1)).date()
@@ -80,16 +74,15 @@ class Reports:
 
         return {
             "days": days,
-            "by_status": {STATUS_LABELS[s]: by_status.get(s, 0) for s in STATUS_LABELS},
+            "by_status": {s: by_status.get(s, 0) for s in STATUS_LABELS},
             "active_total": sum(by_status.get(s, 0) for s in ACTIVE_STATUSES),
-            "open_by_priority": [(p, self.cfg["sla"][p]["name"], open_by_priority.get(p, 0))
-                                 for p in self.cfg.priorities],
+            "open_by_priority": [(p, open_by_priority.get(p, 0)) for p in self.cfg.priorities],
             "breached_open": breached_open,
             "unassigned": unassigned,
             "created_n": len(created),
             "resolved_n": len(resolved),
-            "avg_response": _fmt_hours(sum(resp) / len(resp) if resp else None),
-            "avg_resolve": _fmt_hours(sum(res) / len(res) if res else None),
+            "avg_response": sum(resp) / len(resp) if resp else None,
+            "avg_resolve": sum(res) / len(res) if res else None,
             "sla_pct": sla_pct,
             "by_category": by_category,
             "by_source": by_source,

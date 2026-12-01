@@ -16,6 +16,7 @@ DEFAULTS: dict = {
         "secret_key": "",
         "data_dir": "data",
         "ticket_prefix": "HD",
+        "default_language": "bg",
     },
     "auth": {"allow_password": True, "allow_email_code": True, "self_register_domains": []},
     "ldap": {

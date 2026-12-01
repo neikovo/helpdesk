@@ -10,21 +10,22 @@ from pathlib import Path
 
 from .config import Config
 from .db import Database, iso, now, parse
+from .i18n import N_
 from .mailer import Mailer
 
 log = logging.getLogger("helpdesk.tickets")
 
 STATUSES = ["new", "open", "in_progress", "waiting", "resolved", "closed"]
 STATUS_LABELS = {
-    "new": "Нова",
-    "open": "Отворена",
-    "in_progress": "В работа",
-    "waiting": "Чака потребителя",
-    "resolved": "Решена",
-    "closed": "Затворена",
+    "new": N_("Нова"),
+    "open": N_("Отворена"),
+    "in_progress": N_("В работа"),
+    "waiting": N_("Чака потребителя"),
+    "resolved": N_("Решена"),
+    "closed": N_("Затворена"),
 }
 ACTIVE_STATUSES = ("new", "open", "in_progress", "waiting")
-SOURCES = {"web": "Уеб", "email": "Имейл", "phone": "Телефон", "agent": "Агент (PC)"}
+SOURCES = {"web": N_("Уеб"), "email": N_("Имейл"), "phone": N_("Телефон"), "agent": N_("Агент (PC)")}
 AUTO_CLOSE_AFTER = timedelta(days=3)
 # Column key (from the list page header) -> SQL expression. Whitelist: never put user input in ORDER BY.
 SORT_COLUMNS = {
@@ -232,7 +233,7 @@ class TicketService:
                     if a:
                         self.mailer.comment_added(t, a["email"], author["name"], body)
             elif requester:
-                self.mailer.comment_added(t, requester["email"], author["name"] if author else "ИТ", body)
+                self.mailer.comment_added(t, requester["email"], author["name"] if author else None, body)
         return cid
 
     def change_status(self, ticket_id: int, actor, status: str, notify: bool = True) -> bool:

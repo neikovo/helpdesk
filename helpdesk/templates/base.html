@@ -1,38 +1,46 @@
 <!doctype html>
-<html lang="bg">
+<html lang="{{ lang }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}ИТ Helpdesk{% endblock %}</title>
+<title>{% block title %}{{ _("ИТ Helpdesk") }}{% endblock %}</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+{% macro lang_switch(cls='') %}
+{% set here = request.url.path ~ ('?' ~ request.url.query if request.url.query else '') %}
+<span class="langs {{ cls }}">
+  {% for code in LANGS %}<a href="/lang/{{ code }}?next={{ here|urlencode }}" class="{{ 'on' if code == lang }}" title="{{ LANGS[code] }}">{{ code|upper }}</a>{% endfor %}
+</span>
+{% endmacro %}
 {% if user %}
 <header class="top">
-  <a class="logo" href="/">ИТ Helpdesk</a>
+  <a class="logo" href="/">{{ _("ИТ Helpdesk") }}</a>
   <nav>
     {% set p = request.url.path %}
     {% if is_staff(user) %}
-      <a href="/tickets?status=active" class="{{ 'on' if p.startswith('/tickets') and not p.startswith('/tickets/new') }}">Заявки</a>
-      <a href="/tickets/new" class="{{ 'on' if p == '/tickets/new' }}">Нова заявка</a>
-      <a href="/dashboard" class="{{ 'on' if p == '/dashboard' }}">Табло</a>
-      <a href="/admin/devices" class="{{ 'on' if p == '/admin/devices' }}">Компютри</a>
+      <a href="/tickets?status=active" class="{{ 'on' if p.startswith('/tickets') and not p.startswith('/tickets/new') }}">{{ _("Заявки") }}</a>
+      <a href="/tickets/new" class="{{ 'on' if p == '/tickets/new' }}">{{ _("Нова заявка") }}</a>
+      <a href="/dashboard" class="{{ 'on' if p == '/dashboard' }}">{{ _("Табло") }}</a>
+      <a href="/admin/devices" class="{{ 'on' if p == '/admin/devices' }}">{{ _("Компютри") }}</a>
       {% if user.role == 'admin' %}
-      <a href="/admin/users" class="{{ 'on' if p == '/admin/users' }}">Потребители</a>
-      <a href="/admin/outbox" class="{{ 'on' if p == '/admin/outbox' }}">Поща</a>
+      <a href="/admin/users" class="{{ 'on' if p == '/admin/users' }}">{{ _("Потребители") }}</a>
+      <a href="/admin/outbox" class="{{ 'on' if p == '/admin/outbox' }}">{{ _("Поща") }}</a>
       {% endif %}
     {% else %}
-      <a href="/tickets" class="{{ 'on' if p == '/tickets' }}">Моите заявки</a>
-      <a href="/tickets/new" class="{{ 'on' if p == '/tickets/new' }}">Нова заявка</a>
+      <a href="/tickets" class="{{ 'on' if p == '/tickets' }}">{{ _("Моите заявки") }}</a>
+      <a href="/tickets/new" class="{{ 'on' if p == '/tickets/new' }}">{{ _("Нова заявка") }}</a>
     {% endif %}
   </nav>
   <div class="who">
-    <span>{{ user.name }} · {{ ROLE_LABELS[user.role] }}</span>
-    <form method="post" action="/logout" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Изход</button></form>
+    {{ lang_switch() }}
+    <span>{{ user.name }} · {{ _(ROLE_LABELS[user.role]) }}</span>
+    <form method="post" action="/logout" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ _("Изход") }}</button></form>
   </div>
 </header>
 {% endif %}
 <main>
+{% if not user %}<div style="text-align:right">{{ lang_switch('light') }}</div>{% endif %}
 {% if flash %}<div class="flash {{ flash.kind }}">{{ flash.msg }}</div>{% endif %}
 {% block content %}{% endblock %}
 </main>
