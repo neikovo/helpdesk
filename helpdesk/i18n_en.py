@@ -702,6 +702,28 @@ EN: dict[str, str] = {
     "Може би това ще помогне:": "Maybe this helps:",
     "изтрита статия от базата знания": "knowledge base article deleted",
 
+    # ---- first-run setup
+    "Първоначална настройка": "Initial setup",
+    "Системата е инсталирана. Създайте първия администратор - с него ще влизате и ще настроите всичко останало.":
+        "The system is installed. Create the first administrator - you will sign in with it and set up "
+        "everything else.",
+    "Нужен е ключът за първоначална настройка. Отворете връзката, която показа инсталаторът, или вземете ключа от файла data/setup-token.txt на сървъра.":
+        "The initial setup key is needed. Open the link shown by the installer, or take the key from the file "
+        "data/setup-token.txt on the server.",
+    "Ключ": "Key",
+    "Продължи": "Continue",
+    "поне 10 знака": "at least 10 characters",
+    "Повторете паролата": "Repeat the password",
+    "Този акаунт е локален - работи и когато домейнът (AD) не е достъпен. Пазете паролата.":
+        "This account is local - it works even when the domain (AD) is not reachable. Keep the password safe.",
+    "Създай администратора": "Create the administrator",
+    "Сървър": "Server",
+    "Невалиден ключ за първоначална настройка.": "Invalid initial setup key.",
+    "Въведете име и имейл.": "Enter a name and an e-mail.",
+    "Паролата трябва да е поне 10 знака и двете полета да съвпадат.":
+        "The password must be at least 10 characters and both fields must match.",
+    "Готово! Сега настройте пощата, категориите и бекъпа.": "Done! Now set up mail, categories and backup.",
+
     # ---- e-mails
     "Може да отговорите директно на това писмо - отговорът ще бъде добавен към заявката.":
         "You can reply to this mail directly - your reply will be added to the ticket.",

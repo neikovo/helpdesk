@@ -181,6 +181,78 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     async def _redirect(_req, exc: Redirect):
         return RedirectResponse(exc.url, status_code=303)
 
+    # ---- first-run setup: create the first administrator in the browser ---------------------
+    # While no administrator exists every page leads to /setup. To stop a stranger on the network from
+    # claiming the server first, /setup needs the one-time token from data/setup-token.txt (install.ps1
+    # opens the browser with it); requests from the server itself (localhost) do not need it.
+
+    setup_state = {"done": False}
+    setup_token_file = cfg.data_dir / "setup-token.txt"
+
+    def needs_setup() -> bool:
+        if setup_state["done"]:
+            return False
+        if s.db.one("SELECT 1 FROM users WHERE role='admin' AND active=1"):
+            setup_state["done"] = True
+            setup_token_file.unlink(missing_ok=True)
+            return False
+        return True
+
+    if needs_setup() and not setup_token_file.exists():
+        import secrets as _secrets
+        setup_token_file.write_text(_secrets.token_urlsafe(24), encoding="utf-8")
+
+    @app.middleware("http")
+    async def first_run_redirect(request: Request, call_next):
+        path = request.url.path
+        if not path.startswith(("/static", "/setup", "/healthz", "/api/", "/lang/")) and needs_setup():
+            return RedirectResponse("/setup" + (f"?{request.url.query}" if request.url.query else ""), 303)
+        return await call_next(request)
+
+    def setup_allowed(request: Request, token: str) -> bool:
+        host = request.client.host if request.client else ""
+        if host in ("127.0.0.1", "::1", "localhost"):
+            return True
+        expected = setup_token_file.read_text(encoding="utf-8").strip() if setup_token_file.exists() else ""
+        return bool(expected and token and hmac.compare_digest(expected, token.strip()))
+
+    @app.get("/setup", response_class=HTMLResponse)
+    def setup_page(request: Request, token: str = ""):
+        if not needs_setup():
+            return RedirectResponse("/login", 303)
+        return render(request, "setup.html", None, token=token, allowed=setup_allowed(request, token),
+                      host_name=__import__("socket").getfqdn())
+
+    @app.post("/setup")
+    def setup_save(request: Request, token: str = Form(""), name: str = Form(""), email: str = Form(""),
+                   password: str = Form(""), password2: str = Form(""), lang: str = Form(""),
+                   csrf_t: str = Form(None, alias="csrf")):
+        csrf(request, csrf_t)
+        if not needs_setup():
+            return RedirectResponse("/login", 303)
+        from urllib.parse import quote
+        back = f"/setup?token={quote(token)}"
+        if not setup_allowed(request, token):
+            flash(request, "Невалиден ключ за първоначална настройка.", "error")
+            return RedirectResponse(back, 303)
+        email = email.strip().lower()
+        if not name.strip() or "@" not in email:
+            flash(request, "Въведете име и имейл.", "error")
+            return RedirectResponse(back, 303)
+        if len(password) < 10 or password != password2:
+            flash(request, "Паролата трябва да е поне 10 знака и двете полета да съвпадат.", "error")
+            return RedirectResponse(back, 303)
+        uid = s.auth.create_user(name=name.strip()[:100], email=email, role="admin", password=password, source="local")
+        if lang in LANGS:
+            s.db.run("UPDATE users SET lang=? WHERE id=?", (lang, uid))
+        setup_state["done"] = True
+        setup_token_file.unlink(missing_ok=True)
+        user = s.auth.get_user(uid)
+        sign_in(request, user)
+        audit(request, user, "user_create", target=f"{name.strip()} <{email}>", details="first administrator (setup)")
+        flash(request, "Готово! Сега настройте пощата, категориите и бекъпа.")
+        return RedirectResponse("/admin/settings", 303)
+
     def client_ip(request: Request) -> str:
         # uvicorn already applies X-Forwarded-For from trusted proxies (proxy_headers=True)
         return request.client.host if request.client else "?"

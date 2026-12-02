@@ -54,6 +54,28 @@ def cmd_serve(args, cfg):
     uvicorn.Server(config).run()
 
 
+def cmd_import_pfx(args, cfg):
+    """Certificate from your CA exported as .pfx/.p12 -> data/tls/helpdesk.crt + helpdesk.key (PEM)."""
+    from pathlib import Path
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.serialization import pkcs12
+
+    data = Path(args.pfx).read_bytes()
+    key, cert, extra = pkcs12.load_key_and_certificates(data, args.password.encode() if args.password else None)
+    if key is None or cert is None:
+        raise SystemExit("В PFX файла няма ключ или сертификат.")
+    out = cfg.data_dir / "tls"
+    out.mkdir(parents=True, exist_ok=True)
+    chain = cert.public_bytes(serialization.Encoding.PEM) + b"".join(
+        c.public_bytes(serialization.Encoding.PEM) for c in (extra or []))
+    (out / "helpdesk.crt").write_bytes(chain)
+    (out / "helpdesk.key").write_bytes(key.private_bytes(serialization.Encoding.PEM,
+                                                         serialization.PrivateFormat.TraditionalOpenSSL,
+                                                         serialization.NoEncryption()))
+    print(f"Сертификатът е импортиран: {out / 'helpdesk.crt'} (валиден до {cert.not_valid_after_utc:%d.%m.%Y})")
+
+
 def cmd_make_cert(args, cfg):
     """Self-signed certificate for HTTPS inside the company network (browsers will ask to trust it once,
     or distribute it via GPO). For production prefer a certificate from your internal CA."""
@@ -192,10 +214,13 @@ def main(argv=None):
     a.add_argument("--host", help="име на сървъра (по подразбиране: името на този компютър)")
     a.add_argument("--ip", action="append", help="IP адрес на сървъра (може няколко)")
     a.add_argument("--days", default=825)
+    a = sub.add_parser("import-pfx", help="внася сертификат от вашия CA (.pfx) в data/tls/")
+    a.add_argument("pfx")
+    a.add_argument("--password", default="")
     args = p.parse_args(argv)
     cfg = load_config(args.config)
     {"init": cmd_init, "create-user": cmd_create_user, "serve": cmd_serve, "demo": cmd_demo,
-     "make-cert": cmd_make_cert}[args.cmd](args, cfg)
+     "make-cert": cmd_make_cert, "import-pfx": cmd_import_pfx}[args.cmd](args, cfg)
 
 
 if __name__ == "__main__":

@@ -32,6 +32,10 @@ if ($Server) {
         --hidden-import win32timezone --collect-submodules uvicorn --collect-data tzdata `
         (Join-Path $root "packaging\server_entry.py")
     if ($LASTEXITCODE) { throw "server build failed" }
-    Copy-Item (Join-Path $root config.example.toml) (Join-Path $root dist\HelpdeskServer\config.example.toml) -Force
+    $out = Join-Path $root "dist\HelpdeskServer"
+    Copy-Item (Join-Path $root config.example.toml) $out -Force
+    Copy-Item (Join-Path $root "packaging\install.ps1") $out -Force   # one-step install / update
+    Copy-Item (Join-Path $root "packaging\install.cmd") $out -Force
+    Copy-Item (Join-Path $root "docs\INSTALL.md") (Join-Path $out "INSTALL.md") -Force
     "Server: dist\HelpdeskServer\HelpdeskServer.exe  (copy the whole folder; config.toml next to the exe)"
 }

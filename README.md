@@ -18,7 +18,9 @@ copy config.example.toml config.toml        # редактирайте при н
 
 ## Инсталиране на сървър (Windows услуга, HTTPS)
 
-Подробна инструкция стъпка по стъпка: [docs/INSTALL.md](docs/INSTALL.md). Накратко:
+Най-лесно: копирайте `dist\HelpdeskServer\` на сървъра, двоен клик на `install.cmd`, Enter 2-3 пъти,
+после в браузъра създайте първия администратор. Подробно (и ръчно): [docs/INSTALL.md](docs/INSTALL.md).
+Ръчните команди накратко:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1          # dist\HelpdeskServer\ и dist\HelpdeskAgent.exe
