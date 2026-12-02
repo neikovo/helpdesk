@@ -18,6 +18,8 @@ copy config.example.toml config.toml        # редактирайте при н
 
 ## Инсталиране на сървър (Windows услуга, HTTPS)
 
+Подробна инструкция стъпка по стъпка: [docs/INSTALL.md](docs/INSTALL.md). Накратко:
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1          # dist\HelpdeskServer\ и dist\HelpdeskAgent.exe
 ```
