@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Журнал") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<h1>{{ _("Настройки") }}</h1>
+{% include "_admin_tabs.html" %}
+<h2>{{ _("Журнал на действията") }}</h2>
+<p class="small muted" style="margin-top:-6px">{{ _("Кой какво е променил: потребители, настройки, бекъпи, изтриване/обединяване/прехвърляне на заявки, системи, входове на ИТ и неуспешни опити за вход. Записите не могат да се променят от сайта.") }}</p>
+<form class="filters" method="get">
+  <select name="actor"><option value="">{{ _("Всички хора") }}</option>
+    {% for a in actors %}<option value="{{ a.actor_id }}" {{ 'selected' if f.actor == a.actor_id|string }}>{{ a.actor_name }}</option>{% endfor %}</select>
+  <select name="action"><option value="">{{ _("Всички действия") }}</option>
+    {% for k, l in ACTIONS.items() %}<option value="{{ k }}" {{ 'selected' if f.action == k }}>{{ _(l) }}</option>{% endfor %}</select>
+  <input type="date" name="date_from" value="{{ f.date_from }}" title="{{ _('от дата') }}">
+  <input type="date" name="date_to" value="{{ f.date_to }}" title="{{ _('до дата') }}">
+  <input type="search" name="q" value="{{ f.q }}" placeholder="{{ _('Търсене') }}">
+  <button class="btn sec">{{ _("Филтрирай") }}</button>
+  {% if f.actor or f.action or f.q or f.date_from or f.date_to %}<a href="/admin/audit" class="small">{{ _("изчисти") }}</a>{% endif %}
+</form>
+<div class="panel" style="padding:0">
+<table>
+  <thead><tr><th>{{ _("Кога") }}</th><th>{{ _("Кой") }}</th><th>{{ _("Действие") }}</th><th>{{ _("Обект") }}</th><th>{{ _("Подробности") }}</th><th>IP</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td class="small" style="white-space:nowrap">{{ fmt_dt(r.ts) }}</td>
+    <td>{{ r.actor_name or '—' }}</td>
+    <td><span class="badge {{ 'st-waiting' if r.action in ('login_failed', 'ticket_delete', 'backup_restore', 'backup_delete', 'system_delete') else 'st-open' }}">{{ _(ACTIONS.get(r.action, r.action)) }}</span></td>
+    <td class="small">{{ r.target }}</td>
+    <td class="small">{{ r.details }}</td>
+    <td class="small muted">{{ r.ip }}</td>
+  </tr>
+  {% else %}<tr><td colspan="6" class="empty">{{ _("Няма записи.") }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="small muted">{{ _("Показват се последните 500 записа според филтъра.") }}</p>
+{% endblock %}

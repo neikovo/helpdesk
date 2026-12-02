@@ -1,17 +1,43 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Табло") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
 {% block content %}
-<div style="display:flex;justify-content:space-between;align-items:center">
+{% set qs = request.url.query %}
+<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
   <h1>{{ _("Табло") }}</h1>
-  <div class="tabs" style="margin:0">
-    {% for n, l in [(7, _('7 дни')), (30, _('30 дни')), (90, _('90 дни')), (365, _('1 година'))] %}
-      <a href="/dashboard?days={{ n }}" class="{{ 'on' if d.days == n }}">{{ l }}</a>
-    {% endfor %}
+  <div class="noprint" style="display:flex;gap:8px">
+    <a class="btn sec" href="/dashboard?{{ qs }}{{ '&' if qs }}export=xlsx">⭳ Excel</a>
+    <button class="btn sec" onclick="window.print()">🖶 {{ _("Печат / PDF") }}</button>
   </div>
 </div>
 
+<form class="filters noprint" method="get" id="dflt">
+  <div class="tabs" style="margin:0">
+    {% for n, l in [(7, _('7 дни')), (30, _('30 дни')), (90, _('90 дни')), (365, _('1 година'))] %}
+      <a href="/dashboard?days={{ n }}&tech={{ f.tech }}&requester={{ f.requester }}" class="{{ 'on' if f.days == n and not f.custom }}">{{ l }}</a>
+    {% endfor %}
+  </div>
+  <label class="small" style="margin:0">{{ _("от") }} <input type="date" name="date_from" value="{{ f.date_from or d.date_from.isoformat() }}"></label>
+  <label class="small" style="margin:0">{{ _("до") }} <input type="date" name="date_to" value="{{ f.date_to or d.date_to.isoformat() }}"></label>
+  <select name="tech">
+    <option value="">{{ _("Всички ИТ служители") }}</option>
+    {% for st in staff %}<option value="{{ st.id }}" {{ 'selected' if f.tech == st.id|string }}>{{ st.name }}{{ '' if st.active else ' (' ~ _('неактивен') ~ ')' }}</option>{% endfor %}
+  </select>
+  <select name="requester">
+    <option value="">{{ _("Всички потребители") }}</option>
+    {% for r in requesters %}<option value="{{ r.id }}" {{ 'selected' if f.requester == r.id|string }}>{{ r.name }}{{ ' · ' ~ r.department if r.department }}</option>{% endfor %}
+  </select>
+  <button class="btn sec">{{ _("Покажи") }}</button>
+  {% if f.tech or f.requester or f.custom %}<a class="small" href="/dashboard">{{ _("изчисти") }}</a>{% endif %}
+</form>
+
+<p class="muted small" style="margin-top:-6px">
+  {{ _("Период") }}: <b>{{ d.date_from.strftime('%d.%m.%Y') }} – {{ d.date_to.strftime('%d.%m.%Y') }}</b>
+  {% if tech_user %} · {{ _("ИТ служител") }}: <b>{{ tech_user.name }}</b>{% endif %}
+  {% if req_user %} · {{ _("Потребител") }}: <b>{{ req_user.name }}</b>{% endif %}
+</p>
+
 <div class="kpis">
-  <a class="kpi" href="/tickets?status=active"><div class="l">{{ _("Активни сега") }}</div><div class="v">{{ d.active_total }}</div></a>
+  <a class="kpi" href="/tickets?status=active{{ '&assignee=' ~ f.tech if f.tech }}"><div class="l">{{ _("Активни сега") }}</div><div class="v">{{ d.active_total }}</div></a>
   <a class="kpi" href="/tickets?status=active&assignee=none"><div class="l">{{ _("Невъзложени") }}</div><div class="v">{{ d.unassigned }}</div></a>
   <a class="kpi {{ 'bad' if d.breached_open }}" href="/tickets?status=breached"><div class="l">{{ _("SLA просрочени (активни)") }}</div><div class="v">{{ d.breached_open }}</div></a>
   <div class="kpi"><div class="l">{{ _("Нови за периода") }}</div><div class="v">{{ d.created_n }}</div></div>
@@ -20,6 +46,39 @@
   <div class="kpi"><div class="l">{{ _("Средно решаване") }}</div><div class="v">{{ fmt_hours(d.avg_resolve) }}</div></div>
   <div class="kpi"><div class="l">{{ _("Решени в SLA срок") }}</div><div class="v">{{ d.sla_pct ~ '%' if d.sla_pct is not none else '-' }}</div></div>
 </div>
+
+{% if d.activity %}
+{% set a = d.activity %}
+<div class="panel">
+  <h2>{{ _("Дейност на {name} за периода").format(name=tech_user.name) }}</h2>
+  <div class="kpis" style="margin-bottom:10px">
+    {% for label, n in [(_('поети / възложени'), a.taken), (_('прехвърлени'), a.transferred), (_('В работа'), a.in_progress),
+                        (_('Чака потребителя'), a.waiting), (_('Решена'), a.resolved), (_('Затворена'), a.closed),
+                        (_('отговори до потребители'), a.replies), (_('вътрешни бележки'), a.notes),
+                        (_('смени на приоритет'), a.priority), (_('обединени'), a.merged)] %}
+    <div class="kpi"><div class="l">{{ label }}</div><div class="v">{{ n }}</div></div>
+    {% endfor %}
+  </div>
+  {% if a.tickets %}
+  <table><thead><tr><th>№</th><th>{{ _("Тема") }}</th><th>{{ _("Пр.") }}</th><th>{{ _("Статус") }}</th><th>{{ _("Последно действие") }}</th></tr></thead><tbody>
+  {% for t in a.tickets %}<tr><td><a href="/tickets/{{ t.id }}">{{ cfg.server.ticket_prefix }}-{{ '%06d'|format(t.id) }}</a></td><td>{{ t.subject }}</td>
+    <td><span class="pr pr-{{ t.priority }}">{{ t.priority }}</span></td><td><span class="badge st-{{ t.status }}">{{ _(STATUS_LABELS[t.status]) }}</span></td><td class="small">{{ fmt_dt(t.last) }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<p class="muted small">{{ _("Няма действия за периода.") }}</p>{% endif %}
+</div>
+{% endif %}
+
+{% if d.requester_tickets is not none %}
+<div class="panel">
+  <h2>{{ _("Заявки на {name} за периода: {n}").format(name=req_user.name, n=d.requester_tickets|length) }}</h2>
+  {% if d.requester_tickets %}
+  <table><thead><tr><th>№</th><th>{{ _("Тема") }}</th><th>{{ _("Категория") }}</th><th>{{ _("Пр.") }}</th><th>{{ _("Статус") }}</th><th>{{ _("Отговорник") }}</th><th>{{ _("Създадена") }}</th></tr></thead><tbody>
+  {% for t in d.requester_tickets %}<tr><td><a href="/tickets/{{ t.id }}">{{ cfg.server.ticket_prefix }}-{{ '%06d'|format(t.id) }}</a></td><td>{{ t.subject }}</td><td class="small">{{ cat(t.category) }}</td>
+    <td><span class="pr pr-{{ t.priority }}">{{ t.priority }}</span></td><td><span class="badge st-{{ t.status }}">{{ _(STATUS_LABELS[t.status]) }}</span></td><td>{{ t.assignee_name or '—' }}</td><td class="small">{{ fmt_dt(t.created_at) }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% endif %}
+</div>
+{% endif %}
 
 <div class="panel">
   <div style="display:flex;justify-content:space-between"><h2>{{ _("Постъпили и решени по дни") }}</h2>
@@ -64,6 +123,7 @@
   <div class="panel"><h2>{{ _("По категория") }}</h2>{{ bars(d.by_category, cat) }}</div>
   <div class="panel"><h2>{{ _("По канал") }}</h2>{{ bars(d.by_source, source_label) }}</div>
   <div class="panel"><h2>{{ _("По отдел (топ 10)") }}</h2>{{ bars(d.by_department, _) }}</div>
+  <div class="panel"><h2>{{ _("По потребител (топ 10)") }}</h2>{{ bars(d.by_requester, _) }}</div>
   <div class="panel"><h2>{{ _("Натовареност на ИТ") }}</h2>
     <table><thead><tr><th>{{ _("Служител") }}</th><th>{{ _("Активни") }}</th><th>{{ _("Решени за периода") }}</th></tr></thead><tbody>
     {% for a in d.by_assignee %}<tr><td>{{ _(a.k) }}</td><td>{{ a.open_n }}</td><td>{{ a.resolved_n }}</td></tr>

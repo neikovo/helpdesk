@@ -17,6 +17,8 @@ DEFAULTS: dict = {
         "data_dir": "data",
         "ticket_prefix": "HD",
         "default_language": "bg",
+        "ssl_certfile": "",   # task 10: HTTPS when both are set (paths relative to config.toml)
+        "ssl_keyfile": "",
     },
     "auth": {
         "allow_password": True,
@@ -111,6 +113,11 @@ class Config:
 
     def __getitem__(self, section: str) -> dict:
         return self.raw[section]
+
+    def resolve(self, path: str) -> Path:
+        """A path from the config: absolute as is, relative = next to config.toml."""
+        p = Path(path)
+        return p if p.is_absolute() else self.root / p
 
     @property
     def data_dir(self) -> Path:

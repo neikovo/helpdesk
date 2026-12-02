@@ -353,9 +353,19 @@ def main(argv=None):
     p.add_argument("--tray", action="store_true", help="работи в системния трей (за автоматичен старт)")
     p.add_argument("--list", action="store_true", help="покажи моите заявки")
     p.add_argument("--info", action="store_true", help="отпечатай събраната информация и излез")
+    p.add_argument("--info-file", help="запиши събраната информация в този файл и излез")
     args = p.parse_args(argv)
+    if args.info_file:  # for scripts / checks: write the collected data and exit, no window
+        Path(args.info_file).write_text(json.dumps(sysinfo.collect(), ensure_ascii=False, indent=2), encoding="utf-8")
+        return
     if args.info:
-        print(json.dumps(sysinfo.collect(), ensure_ascii=False, indent=2))
+        text = json.dumps(sysinfo.collect(), ensure_ascii=False, indent=2)
+        if sys.stdout is not None:
+            print(text)
+        else:  # the .exe has no console: save to a file and open it
+            out = state_dir() / "info.json"
+            out.write_text(text, encoding="utf-8")
+            os.startfile(out)  # noqa: S606 (opens in the default viewer)
         return
     cfg = load_agent_config(args.config)
     set_lang(cfg.get("language"))  # "bg" | "en"; empty = Windows display language

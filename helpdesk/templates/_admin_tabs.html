@@ -1,0 +1,7 @@
+{% set p = request.url.path %}
+<div class="tabs">
+  <a href="/admin/settings" class="{{ 'on' if p == '/admin/settings' }}">{{ _("Поща и известия") }}</a>
+  <a href="/admin/categories" class="{{ 'on' if p == '/admin/categories' }}">{{ _("Категории") }}</a>
+  <a href="/admin/backup" class="{{ 'on' if p == '/admin/backup' }}">{{ _("Бекъп") }}</a>
+  <a href="/admin/audit" class="{{ 'on' if p == '/admin/audit' }}">{{ _("Журнал") }}</a>
+</div>

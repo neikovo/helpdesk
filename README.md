@@ -16,6 +16,44 @@ copy config.example.toml config.toml        # редактирайте при н
 Демо данни: `helpdesk demo` (admin@demo.local / admin, ИТ: petar.it@demo.local / demo).
 Тестове: `.venv\Scripts\python -m pytest`.
 
+## Инсталиране на сървър (Windows услуга, HTTPS)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1          # dist\HelpdeskServer\ и dist\HelpdeskAgent.exe
+```
+
+Копирайте цялата папка `dist\HelpdeskServer\` на сървъра, до exe-то сложете `config.toml`
+(от `config.example.toml`) и от PowerShell **като администратор**:
+
+```powershell
+.\HelpdeskServer.exe init                               # първи администратор
+.\HelpdeskServer.exe make-cert --host helpdesk.firma.local --ip 10.0.0.5   # самоподписан сертификат
+.\HelpdeskServer.exe serve                              # проба в конзолата (Ctrl+C за спиране)
+.\HelpdeskServer.exe --startup auto install             # Windows услуга "IT Helpdesk"
+.\HelpdeskServer.exe start                              # (stop / restart / remove)
+```
+
+След `make-cert` добавете `ssl_certfile`, `ssl_keyfile` и `base_url = "https://..."` в `[server]`.
+Сертификат от вътрешния CA е по-добър - браузърите няма да предупреждават. Логовете на услугата са в
+`data\logs\helpdesk.log`; базата, файловете и бекъпите са в `data\` до exe-то. Отворете порта в защитната стена.
+
+## Агент като .exe
+
+`build.ps1 -Agent` прави `dist\HelpdeskAgent.exe` - един файл, без конзола и без нужда от Python. До него се
+слага `agent.toml`. `HelpdeskAgent.exe --tray` за трея, `--info-file C:\temp\pc.json` записва данните за
+компютъра без прозорец (за проверки и скриптове).
+
+## Отчети и износ
+
+- Списъкът със заявки има филтри в заглавния ред (номер, тема, подател, приоритет, статус, отговорник, SLA,
+  от-до дата) и бутон **Excel** - изтегля списъка точно както е филтриран.
+- Таблото се филтрира по период, ИТ служител (показва и „Дейност“ на човека) и потребител (неговите заявки);
+  **Excel** дава обобщението в няколко листа, **Печат / PDF** - подреден за печат изглед (PDF от браузъра).
+- **Настройки → Журнал** - кой какво е променил (потребители, настройки, категории, бекъпи,
+  изтриване/обединяване/прехвърляне на заявки, системи, входове). Записите не се редактират от сайта.
+- **Настройки → Категории** - добавяне, преименуване (прилага се и към старите заявки), подредба,
+  английско име, изтриване с прехвърляне на заявките в друга категория.
+
 ## Езици (BG / EN)
 
 Всеки избира език с бутоните **BG | EN** горе вдясно (и на страницата за вход); изборът се пази в акаунта.

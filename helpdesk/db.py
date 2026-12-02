@@ -1,8 +1,10 @@
 """SQLite storage. One connection per call site; WAL so web + workers can share the file."""
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import contextmanager
+from functools import lru_cache
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -169,6 +171,18 @@ CREATE TABLE IF NOT EXISTS monitor_events (      -- up/down changes (kept)
 );
 CREATE INDEX IF NOT EXISTS ix_monitor_events ON monitor_events(monitor_id, ts);
 
+CREATE TABLE IF NOT EXISTS audit_log (           -- task 25: who changed what (append-only from the UI)
+    id INTEGER PRIMARY KEY,
+    ts TEXT NOT NULL,
+    actor_id INTEGER,
+    actor_name TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    details TEXT NOT NULL DEFAULT '',
+    ip TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_audit_ts ON audit_log(ts);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,                     -- section:<name> (JSON) or a plain state value
     value TEXT NOT NULL
@@ -179,6 +193,20 @@ CREATE TABLE IF NOT EXISTS processed_mail (
     created_at TEXT NOT NULL
 );
 """
+
+
+@lru_cache(maxsize=512)
+def _like_regex(pattern: str) -> re.Pattern:
+    parts = []
+    for ch in pattern:
+        parts.append(".*" if ch == "%" else "." if ch == "_" else re.escape(ch))
+    return re.compile("".join(parts), re.S | re.IGNORECASE)
+
+
+def _unicode_like(pattern, value) -> bool:
+    if pattern is None or value is None:
+        return None
+    return _like_regex(str(pattern).casefold()).fullmatch(str(value).casefold()) is not None
 
 
 def now() -> datetime:
@@ -200,6 +228,8 @@ class Database:
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=15)
         conn.row_factory = sqlite3.Row
+        # SQLite's LIKE ignores case only for A-Z; make it ignore case for Cyrillic too ("иван" finds "Иван").
+        conn.create_function("like", 2, _unicode_like, deterministic=True)
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
         return conn

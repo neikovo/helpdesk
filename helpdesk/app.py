@@ -15,6 +15,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
+from . import exports
+from .audit import ACTIONS as AUDIT_ACTIONS
+from .audit import AuditLog
 from .auth import AuthService
 from .backup import BackupError, BackupService
 from .config import Config, load_config
@@ -58,6 +61,7 @@ class Services:
         self.intake = MailIntake(cfg, self.db, self.auth, self.tickets)
         self.reports = Reports(cfg, self.db)
         self.monitors = MonitorService(cfg, self.db, self.tickets)
+        self.audit = AuditLog(self.db)
 
 
 class Redirect(Exception):
@@ -174,6 +178,29 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         # uvicorn already applies X-Forwarded-For from trusted proxies (proxy_headers=True)
         return request.client.host if request.client else "?"
 
+    def audit(request: Request, actor, action: str, target: str = "", details: str = "") -> None:
+        s.audit.add(actor, action, target, details, client_ip(request))
+
+    def tickets_workbook(rows, lang):
+        return exports.tickets_workbook(cfg, rows, lang)
+
+    def dashboard_workbook(d, lang, tech_user, req_user):
+        return exports.dashboard_workbook(cfg, d, lang, tech_user, req_user)
+
+    def xlsx_response(wb, name: str):
+        from fastapi.responses import Response
+        stamp = datetime.now(TZ).strftime("%Y%m%d-%H%M")
+        return Response(exports.to_bytes(wb),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="helpdesk-{name}-{stamp}.xlsx"'})
+
+    def parse_date(text: str):
+        from datetime import date as _date
+        try:
+            return _date.fromisoformat((text or "").strip()) if text else None
+        except ValueError:
+            return None
+
     def current_user(request: Request):
         uid = request.session.get("uid")
         u = s.auth.get_user(uid) if uid else None
@@ -237,10 +264,13 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         if not u:
             s.auth.record_failure(*keys)
             log.warning("failed sign-in for %r from %s", login[:80], keys[1][3:])
+            audit(request, None, "login_failed", target=login[:120])
             flash(request, "Грешно потребителско име или парола.", "error")
             return RedirectResponse("/login?next=" + safe_next(next), 303)
         s.auth.clear_failures(keys[0])
         sign_in(request, u)
+        if is_staff(u):
+            audit(request, u, "login", target=login[:120], details="password/AD")
         return RedirectResponse(safe_next(next), 303)
 
     @app.post("/login/code")
@@ -304,13 +334,22 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
 
     @app.get("/tickets", response_class=HTMLResponse)
     def tickets_list(request: Request, status: str = "", assignee: str = "", priority: str = "",
-                     category: str = "", q: str = "", source: str = "", sort: str = "", dir: str = ""):
+                     category: str = "", q: str = "", source: str = "", sort: str = "", dir: str = "",
+                     c_number: str = "", c_subject: str = "", c_requester: str = "", c_sla: str = "",
+                     c_from: str = "", c_to: str = "", export: str = ""):
         u = require_user(request)
+        col = {"number": c_number, "subject": c_subject, "requester": c_requester if is_staff(u) else "",
+               "sla": c_sla if is_staff(u) else "", "created_from": parse_date(c_from),
+               "created_to": parse_date(c_to)}
         rows = s.tickets.list(user=u, status=status or None, assignee=assignee or None,
                               priority=priority or None, category=category or None, q=q or None,
-                              source=source or None, sort=sort or None, desc=(dir == "desc"))
+                              source=source or None, sort=sort or None, desc=(dir == "desc"), col=col,
+                              limit=5000 if export else 500)
         f = {"status": status, "assignee": assignee, "priority": priority, "category": category, "q": q,
-             "source": source, "sort": sort, "dir": dir}
+             "source": source, "sort": sort, "dir": dir, "c_number": c_number, "c_subject": c_subject,
+             "c_requester": c_requester, "c_sla": c_sla, "c_from": c_from, "c_to": c_to}
+        if export == "xlsx":  # task 16: the list exactly as filtered
+            return xlsx_response(tickets_workbook(rows, lang_of(request)), "tickets")
 
         def sort_url(col: str) -> str:
             """Header link: same filters, sort by col; clicking the active column flips the direction."""
@@ -419,6 +458,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
                 flash(request, "Заявката е на по-старши колега - не можете да я прехвърлите.", "error")
                 return RedirectResponse(f"/tickets/{ticket_id}", 303)
             s.tickets.assign(ticket_id, u, new_assignee, reason=reason, changes=changes)
+            if t["assignee_id"]:
+                audit(request, u, "ticket_transfer", target=t["number"],
+                      details=f"{t['assignee_id']} → {new_assignee}" + (f"; {reason.strip()}" if reason.strip() else ""))
         if priority:
             s.tickets.set_priority(ticket_id, u, priority, changes=changes)
         if category:
@@ -456,6 +498,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         if not ok:
             flash(request, err, "error")
             return RedirectResponse(f"/tickets/{ticket_id}", 303)
+        audit(request, u, "ticket_merge", target=t["number"], details=f"→ {s.tickets.number(tid)}")
         flash_t(request, "Заявката е обединена с {n}.", n=s.tickets.number(tid))
         return RedirectResponse(f"/tickets/{tid}", 303)
 
@@ -470,6 +513,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             flash(request, "Потвърдете изтриването.", "error")
             return RedirectResponse(f"/tickets/{ticket_id}", 303)
         s.tickets.delete(ticket_id, u)
+        audit(request, u, "ticket_delete", target=t["number"], details=t["subject"])
         flash_t(request, "Заявка {n} е изтрита.", n=t["number"])
         return RedirectResponse("/tickets?status=active", 303)
 
@@ -498,20 +542,64 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     # ---- dashboard & admin -----------------------------------------------------------------
 
     @app.get("/dashboard", response_class=HTMLResponse)
-    def dashboard(request: Request, days: int = 30):
+    def dashboard(request: Request, days: int = 30, date_from: str = "", date_to: str = "", tech: str = "",
+                  requester: str = "", export: str = ""):
         u = require_staff(request)
         days = days if days in (7, 30, 90, 365) else 30
-        return render(request, "dashboard.html", u, d=s.reports.dashboard(days))
+        tech_id = int(tech) if tech.isdigit() else None
+        req_id = int(requester) if requester.isdigit() else None
+        d = s.reports.dashboard(days, parse_date(date_from), parse_date(date_to), tech_id, req_id)
+        tech_user = s.db.one("SELECT id, name FROM users WHERE id=?", (tech_id,)) if tech_id else None
+        req_user = s.db.one("SELECT id, name, department, email FROM users WHERE id=?", (req_id,)) if req_id else None
+        if export == "xlsx":
+            return xlsx_response(dashboard_workbook(d, lang_of(request), tech_user, req_user), "dashboard")
+        requesters = s.db.all("SELECT DISTINCT u.id, u.name, u.department FROM users u"
+                              " JOIN tickets t ON t.requester_id=u.id ORDER BY u.name")
+        all_staff = s.db.all("SELECT id, name, active FROM users WHERE role IN ('agent','admin') ORDER BY name")
+        return render(request, "dashboard.html", u, d=d, staff=all_staff, requesters=requesters,
+                      tech_user=tech_user, req_user=req_user,
+                      f={"days": days, "date_from": date_from, "date_to": date_to, "tech": tech,
+                         "requester": requester, "custom": bool(date_from or date_to)})
 
     @app.get("/admin/users", response_class=HTMLResponse)
-    def admin_users(request: Request, q: str = ""):
+    def admin_users(request: Request, q: str = "", c_name: str = "", c_account: str = "", c_dept: str = "",
+                    c_source: str = "", c_role: str = "", c_active: str = ""):
         u = require_admin(request)
-        sql, args = "SELECT * FROM users", ()
+        where, args = [], []
         if q:
-            sql += " WHERE name LIKE ? OR email LIKE ? OR username LIKE ? OR department LIKE ?"
-            args = (f"%{q}%",) * 4
-        users = s.db.all(sql + " ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'agent' THEN 1 ELSE 2 END, name", args)
-        return render(request, "admin_users.html", u, users=users, q=q)
+            where.append("(name LIKE ? OR email LIKE ? OR username LIKE ? OR department LIKE ?)")
+            args += [f"%{q}%"] * 4
+        # task 35: per-column filters from the table header
+        if c_name:
+            where.append("(name LIKE ? OR phone LIKE ?)")
+            args += [f"%{c_name.strip()}%"] * 2
+        if c_account:
+            where.append("(email LIKE ? OR username LIKE ?)")
+            args += [f"%{c_account.strip()}%"] * 2
+        if c_dept:
+            where.append("department = ?" if c_dept != "-" else "COALESCE(department, '') = ''")
+            if c_dept != "-":
+                args.append(c_dept)
+        if c_source in USER_SOURCES:
+            where.append("source = ?")
+            args.append(c_source)
+        if c_role in ROLE_LABELS:
+            where.append("role = ?")
+            args.append(c_role)
+        elif c_role.startswith("level") and c_role[5:].isdigit():
+            where.append("role = 'agent' AND level = ?")
+            args.append(int(c_role[5:]))
+        if c_active in ("1", "0"):
+            where.append("active = ?")
+            args.append(int(c_active))
+        sql = "SELECT * FROM users" + (" WHERE " + " AND ".join(where) if where else "")
+        users = s.db.all(sql + " ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'agent' THEN 1 ELSE 2 END, name",
+                         tuple(args))
+        departments = [r["department"] for r in s.db.all(
+            "SELECT DISTINCT department FROM users WHERE COALESCE(department,'') <> '' ORDER BY department")]
+        return render(request, "admin_users.html", u, users=users, q=q, departments=departments,
+                      f={"c_name": c_name, "c_account": c_account, "c_dept": c_dept, "c_source": c_source,
+                         "c_role": c_role, "c_active": c_active})
 
     @app.post("/admin/users")
     def admin_user_create(request: Request, name: str = Form(...), email: str = Form(""), username: str = Form(""),
@@ -529,6 +617,8 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
                                      department=department.strip(), phone=phone.strip())
             if lang in LANGS:
                 s.db.run("UPDATE users SET lang=? WHERE id=?", (lang, uid))
+            audit(request, require_admin(request), "user_create", target=f"{name} <{email}>",
+                  details=f"role={role}")
             flash_t(request, "Създаден е потребител {name}.", name=name)
         return RedirectResponse("/admin/users", 303)
 
@@ -543,10 +633,18 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             return RedirectResponse("/admin/users", 303)
         if role in ROLE_LABELS:
             s.db.run("UPDATE users SET role=?, active=? WHERE id=?", (role, 1 if active else 0, user_id))
+        before = s.db.one("SELECT * FROM users WHERE id=?", (user_id,))
         if level.isdigit() and int(level) in LEVELS:
             s.db.run("UPDATE users SET level=? WHERE id=?", (int(level), user_id))
+        after = s.db.one("SELECT * FROM users WHERE id=?", (user_id,))
+        if before and after:
+            diff = [f"{k}: {before[k]} → {after[k]}" for k in ("role", "active", "level") if before[k] != after[k]]
+            if diff:
+                audit(request, me, "user_update", target=f"{after['name']} <{after['email'] or after['username']}>",
+                      details="; ".join(diff))
         if password:
             s.auth.set_password(user_id, password)
+            audit(request, me, "user_password", target=f"{after['name'] if after else user_id}")
         flash(request, "Записано.")
         return RedirectResponse("/admin/users", 303)
 
@@ -610,6 +708,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             "from_name": from_name.strip() or cfg["smtp"]["from_name"]})
         if clear_password:
             s.settings.clear_secret("smtp", "password")
+        audit(request, u, "settings", target="SMTP",
+              details=f"enabled={bool(enabled)} host={host.strip()} port={port} security={security}"
+                      + (" password changed" if password else "") + (" password cleared" if clear_password else ""))
         if action == "test":
             to = test_to.strip() or (u["email"] or "")
             try:
@@ -636,6 +737,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             "folder": folder.strip() or "INBOX", "poll_seconds": int_in(poll_seconds, 15, 3600, 60)})
         if clear_password:
             s.settings.clear_secret("imap", "password")
+        audit(request, require_admin(request), "settings", target="IMAP",
+              details=f"enabled={bool(enabled)} host={host.strip()} folder={folder.strip()}"
+                      + (" password changed" if password else "") + (" password cleared" if clear_password else ""))
         if action == "test":
             try:
                 n = s.intake.test_connection()
@@ -667,6 +771,8 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             "enabled": bool(form.get("enabled")), "days": days, "start": start, "end": end,
             "holidays": [d.strftime("%d.%m.%Y") for d in good],
             "always_on": [p for p in form.getlist("always_on") if p in cfg["sla"]]})
+        audit(request, require_admin(request), "settings", target="business hours",
+              details=f"enabled={bool(form.get('enabled'))} days={days} {start}-{end} holidays={len(good)}")
         if len(good) < len(raw_lines):
             flash_t(request, "Записано. Пропуснати редове, които не са дата: {n}.", "error",
                     n=len(raw_lines) - len(good))
@@ -681,8 +787,92 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         csrf(request, csrf_t)
         s.settings.save("notify", {"new_ticket_staff": new_ticket_staff
                                    if new_ticket_staff in ("all", "high", "none") else "all"})
+        audit(request, require_admin(request), "settings", target="notifications",
+              details=f"new_ticket_staff={cfg['notify']['new_ticket_staff']}")
         flash(request, "Записано.")
         return RedirectResponse("/admin/settings#notify", 303)
+
+    # ---- categories (task 26) --------------------------------------------------------------
+
+    def category_usage() -> dict:
+        return {r["category"]: r["n"] for r in s.db.all("SELECT category, COUNT(*) n FROM tickets GROUP BY category")}
+
+    @app.get("/admin/categories", response_class=HTMLResponse)
+    def admin_categories(request: Request):
+        u = require_admin(request)
+        bg = cfg.categories
+        en = list(cfg["categories"].get("en") or [])
+        en = en if len(en) == len(bg) else [category_label(cfg, c, "en") for c in bg]
+        return render(request, "admin_categories.html", u, rows=list(zip(bg, en)), usage=category_usage())
+
+    @app.post("/admin/categories")
+    async def admin_categories_save(request: Request):
+        u = require_admin(request)
+        form = await request.form()
+        csrf(request, form.get("csrf"))
+        olds, bgs, ens = form.getlist("old"), form.getlist("bg"), form.getlist("en")
+        new_bg, new_en, renames = [], [], []
+        for old, bg, en in zip(olds, bgs, ens):
+            bg, en = str(bg).strip()[:60], str(en).strip()[:60]
+            if not bg:
+                continue  # an empty new row
+            if bg in new_bg:
+                flash_t(request, "Категорията „{name}“ е въведена два пъти.", "error", name=bg)
+                return RedirectResponse("/admin/categories", 303)
+            new_bg.append(bg)
+            new_en.append(en or bg)
+            if old and old != bg:
+                renames.append((old, bg))
+        kept_old = {o for o in olds if o}
+        missing = [c for c in cfg.categories if c not in kept_old]  # rows must be deleted with the delete button
+        if not new_bg or missing:
+            flash(request, "Категориите не са записани - опитайте отново.", "error")
+            return RedirectResponse("/admin/categories", 303)
+        with s.db.tx() as c:
+            for old, new in renames:
+                c.execute("UPDATE tickets SET category=? WHERE category=?", (new, old))
+                c.execute("UPDATE monitors SET category=? WHERE category=?", (new, old))
+        s.settings.save("categories", {"list": new_bg, "en": new_en})
+        audit(request, u, "categories", details="; ".join(f"{a} → {b}" for a, b in renames) or ", ".join(new_bg))
+        flash(request, "Записано.")
+        return RedirectResponse("/admin/categories", 303)
+
+    @app.post("/admin/categories/delete")
+    def admin_category_delete(request: Request, name: str = Form(...), move_to: str = Form(""),
+                              csrf_t: str = Form(None, alias="csrf")):
+        u = require_admin(request)
+        csrf(request, csrf_t)
+        cats = cfg.categories
+        en = list(cfg["categories"].get("en") or [])
+        if name not in cats or len(cats) < 2:
+            flash(request, "Трябва да остане поне една категория.", "error")
+            return RedirectResponse("/admin/categories", 303)
+        used = category_usage().get(name, 0)
+        if used and (move_to not in cats or move_to == name):
+            flash(request, "Изберете в коя категория да отидат заявките.", "error")
+            return RedirectResponse("/admin/categories", 303)
+        with s.db.tx() as c:
+            c.execute("UPDATE tickets SET category=? WHERE category=?", (move_to, name))
+            c.execute("UPDATE monitors SET category=? WHERE category=?", (move_to if move_to in cats else "", name))
+        i = cats.index(name)
+        new_bg = cats[:i] + cats[i + 1:]
+        new_en = (en[:i] + en[i + 1:]) if len(en) == len(cats) else [category_label(cfg, c, "en") for c in new_bg]
+        s.settings.save("categories", {"list": new_bg, "en": new_en})
+        audit(request, u, "categories", target=name, details=f"deleted; {used} tickets → {move_to}" if used else "deleted")
+        flash_t(request, "Категорията „{name}“ е изтрита.", name=name)
+        return RedirectResponse("/admin/categories", 303)
+
+    # ---- audit log (task 25) ---------------------------------------------------------------
+
+    @app.get("/admin/audit", response_class=HTMLResponse)
+    def admin_audit(request: Request, actor: str = "", action: str = "", q: str = "", date_from: str = "",
+                    date_to: str = ""):
+        u = require_admin(request)
+        df, dt = parse_date(date_from), parse_date(date_to)
+        rows = s.audit.search(actor_id=int(actor) if actor.isdigit() else None, action=action, q=q.strip(),
+                              date_from=df, date_to=dt)
+        return render(request, "admin_audit.html", u, rows=rows, actors=s.audit.actors(), ACTIONS=AUDIT_ACTIONS,
+                      f={"actor": actor, "action": action, "q": q, "date_from": date_from, "date_to": date_to})
 
     # ---- backup (task 37) ------------------------------------------------------------------
 
@@ -718,6 +908,8 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             s.settings.save("backup", old)
             flash_t(request, "Папката не може да се използва: {err}", "error", err=str(e)[:300])
             return RedirectResponse("/admin/backup", 303)
+        audit(request, require_admin(request), "backup_settings",
+              details=f"enabled={bool(enabled)} time={time_.strip()} keep={keep} folder={folder.strip() or 'data/backups'}")
         flash(request, "Записано.")
         return RedirectResponse("/admin/backup", 303)
 
@@ -728,6 +920,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         try:
             name = s.backup.create("manual")
             s.backup.prune()
+            audit(request, require_admin(request), "backup_run", target=name)
             flash_t(request, "Бекъпът е готов: {name}", name=name)
         except Exception as e:  # noqa: BLE001
             log.exception("manual backup failed")
@@ -748,6 +941,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         csrf(request, csrf_t)
         try:
             s.backup.delete(name)
+            audit(request, require_admin(request), "backup_delete", target=name)
             flash_t(request, "Изтрит: {name}", name=name)
         except BackupError:
             raise HTTPException(404)
@@ -767,6 +961,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             flash_t(request, "Възстановяването не успя: {err}", "error", err=T(request)(str(e)))
             return RedirectResponse("/admin/backup", 303)
         log.warning("restore of %s started by %s", name, me["email"] or me["id"])
+        audit(request, me, "backup_restore", target=name, details=f"safety copy: {safety}")
         # the restored database may not know this admin (or this session) any more
         if not s.auth.get_user(me["id"]) or s.auth.get_user(me["id"])["role"] != "admin":
             request.session.clear()
@@ -782,6 +977,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         csrf(request, csrf_t)
         try:
             name = s.backup.add_uploaded(await file.read())
+            audit(request, require_admin(request), "backup_upload", target=name, details=file.filename or "")
             flash_t(request, "Файлът е качен като {name}. Може да го възстановите от списъка.", name=name)
         except BackupError as e:
             flash_t(request, "Файлът не е валиден бекъп: {err}", "error", err=T(request)(str(e)))
@@ -856,6 +1052,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             return render(request, "system_edit.html", u, m=m, staff=s.tickets.staff(), status_code=400,
                           events=s.monitors.events(mid) if mid else [], recent=[])
         mid = s.monitors.save(data, mid)
+        audit(request, u, "system_save", target=data["name"], details=f"{data['kind']} {data['target']}")
         flash(request, "Записано.")
         return RedirectResponse(f"/systems/{mid}", 303)
 
@@ -880,6 +1077,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         if not m:
             raise HTTPException(404)
         s.monitors.delete(mid)
+        audit(request, require_admin(request), "system_delete", target=m["name"], details=m["target"])
         flash_t(request, "Изтрита: {name}", name=m["name"])
         return RedirectResponse("/systems", 303)
 

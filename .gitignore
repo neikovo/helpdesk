@@ -11,3 +11,4 @@ dist/
 data/
 config.toml
 agent.toml
+packaging/helpdesk.ico

@@ -8,6 +8,11 @@ base_url = "http://127.0.0.1:8080"
 # Long random string; generated into data/secret.key if empty.
 secret_key = ""
 data_dir = "data"
+# HTTPS: certificate + private key (PEM). `helpdesk make-cert --host helpdesk.firma.local` creates a
+# self-signed pair in data/tls/; a certificate from your internal CA is better (no browser warning).
+# With HTTPS on, set base_url to https://... as well.
+ssl_certfile = ""
+ssl_keyfile = ""
 # Ticket number prefix: HD-000123
 ticket_prefix = "HD"
 # Interface language for people who have not picked one: "bg" or "en". Everyone can switch in the header.

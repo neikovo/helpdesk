@@ -33,12 +33,68 @@ def cmd_create_user(args, cfg):
     print(f"Създаден потребител #{uid}")
 
 
+def uvicorn_config(cfg, host=None, port=None, log_config="default"):
+    """Shared by `serve` and the Windows service. HTTPS when [server] ssl_certfile/ssl_keyfile are set."""
+    import uvicorn
+    srv = cfg["server"]
+    kw = {}
+    if srv.get("ssl_certfile") and srv.get("ssl_keyfile"):
+        kw = {"ssl_certfile": str(cfg.resolve(srv["ssl_certfile"])), "ssl_keyfile": str(cfg.resolve(srv["ssl_keyfile"]))}
+    extra = {} if log_config == "default" else {"log_config": log_config}
+    return uvicorn.Config(create_app(cfg), host=host or srv["host"], port=port or int(srv["port"]),
+                          log_level="info", proxy_headers=True, **kw, **extra)
+
+
 def cmd_serve(args, cfg):
     import uvicorn
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    app = create_app(cfg)
-    uvicorn.run(app, host=args.host or cfg["server"]["host"], port=args.port or int(cfg["server"]["port"]),
-                log_level="info", proxy_headers=True)
+    config = uvicorn_config(cfg, args.host, args.port)
+    scheme = "https" if config.ssl_certfile else "http"
+    print(f"ИТ Helpdesk: {scheme}://{config.host}:{config.port}")
+    uvicorn.Server(config).run()
+
+
+def cmd_make_cert(args, cfg):
+    """Self-signed certificate for HTTPS inside the company network (browsers will ask to trust it once,
+    or distribute it via GPO). For production prefer a certificate from your internal CA."""
+    import datetime as _dt
+    import ipaddress
+    import socket
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    host = args.host or socket.getfqdn()
+    names = [x509.DNSName(host)]
+    if "." in host:
+        names.append(x509.DNSName(host.split(".")[0]))
+    names.append(x509.DNSName("localhost"))
+    for ip in (args.ip or []) + ["127.0.0.1"]:
+        names.append(x509.IPAddress(ipaddress.ip_address(ip)))
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host),
+                         x509.NameAttribute(NameOID.ORGANIZATION_NAME, "IT Helpdesk")])
+    start = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(minutes=5)
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(start)
+            .not_valid_after(start + _dt.timedelta(days=int(args.days)))
+            .add_extension(x509.SubjectAlternativeName(names), critical=False)
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+            .sign(key, hashes.SHA256()))
+    out = cfg.data_dir / "tls"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "helpdesk.crt").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (out / "helpdesk.key").write_bytes(key.private_bytes(serialization.Encoding.PEM,
+                                                         serialization.PrivateFormat.TraditionalOpenSSL,
+                                                         serialization.NoEncryption()))
+    print(f"Сертификат за {host}: {out / 'helpdesk.crt'} (валиден {args.days} дни)")
+    print("Добавете в config.toml, секция [server]:")
+    print('  ssl_certfile = "data/tls/helpdesk.crt"')
+    print('  ssl_keyfile = "data/tls/helpdesk.key"')
+    print(f'  base_url = "https://{host}:{cfg["server"]["port"]}"')
 
 
 DEMO_USERS = [
@@ -132,9 +188,14 @@ def main(argv=None):
     a.add_argument("--host"); a.add_argument("--port", type=int)
     a = sub.add_parser("demo", help="пълни базата с демо данни")
     a.add_argument("--count", type=int, default=40)
+    a = sub.add_parser("make-cert", help="създава самоподписан сертификат за HTTPS в data/tls/")
+    a.add_argument("--host", help="име на сървъра (по подразбиране: името на този компютър)")
+    a.add_argument("--ip", action="append", help="IP адрес на сървъра (може няколко)")
+    a.add_argument("--days", default=825)
     args = p.parse_args(argv)
     cfg = load_config(args.config)
-    {"init": cmd_init, "create-user": cmd_create_user, "serve": cmd_serve, "demo": cmd_demo}[args.cmd](args, cfg)
+    {"init": cmd_init, "create-user": cmd_create_user, "serve": cmd_serve, "demo": cmd_demo,
+     "make-cert": cmd_make_cert}[args.cmd](args, cfg)
 
 
 if __name__ == "__main__":

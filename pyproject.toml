@@ -15,6 +15,7 @@ dependencies = [
     "itsdangerous>=2.1",
     "ldap3>=2.9",
     "cryptography>=42",
+    "openpyxl>=3.1",
     "tzdata; sys_platform == 'win32'",
 ]
 

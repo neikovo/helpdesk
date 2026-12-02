@@ -141,8 +141,35 @@ class TicketService:
 
     def list(self, *, user, status: str | None = None, assignee: str | None = None, priority: str | None = None,
              category: str | None = None, q: str | None = None, mine: bool = False, limit: int = 500,
-             source: str | None = None, sort: str | None = None, desc: bool = False) -> list[dict]:
+             source: str | None = None, sort: str | None = None, desc: bool = False,
+             col: dict | None = None) -> list[dict]:
+        """`col` = per-column filters from the table header (task 17): number, subject, requester, sla,
+        created_from / created_to (dates, local time)."""
         where, args = [], []
+        col = col or {}
+        if col.get("number"):
+            digits = "".join(ch for ch in col["number"] if ch.isdigit())
+            if digits:
+                where.append("CAST(t.id AS TEXT) LIKE ?")
+                args.append(f"%{int(digits)}%")
+        if col.get("subject"):
+            where.append("t.subject LIKE ?")
+            args.append(f"%{col['subject'].strip()}%")
+        if col.get("requester"):
+            where.append("(r.name LIKE ? OR r.department LIKE ? OR r.email LIKE ?)")
+            args += [f"%{col['requester'].strip()}%"] * 3
+        if col.get("sla") == "breached":
+            where.append("(t.response_breached=1 OR t.resolve_breached=1)")
+        elif col.get("sla") == "ok":
+            where.append("t.response_breached=0 AND t.resolve_breached=0")
+        for key, op, shift in (("created_from", ">=", 0), ("created_to", "<", 1)):
+            d = col.get(key)
+            if d:
+                from datetime import datetime as _dt, time as _time, timezone as _tz
+                from .sla_calendar import TZ as _TZ
+                bound = _dt.combine(d + timedelta(days=shift), _time(0), _TZ).astimezone(_tz.utc)
+                where.append(f"t.created_at {op} ?")
+                args.append(iso(bound))
         if source in SOURCES:
             where.append("t.source=?")
             args.append(source)

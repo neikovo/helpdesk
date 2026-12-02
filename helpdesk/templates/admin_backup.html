@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Бекъп") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
 {% block content %}
-<h1>{{ _("Бекъп на базата данни") }}</h1>
+<h1>{{ _("Настройки") }}</h1>
+{% include "_admin_tabs.html" %}
+<h2>{{ _("Бекъп на базата данни") }}</h2>
 {% if folder_error %}<div class="flash error">{{ _("Папката за бекъп не е достъпна: {err}").format(err=folder_error) }}</div>{% endif %}
 {% if last_error %}<div class="flash error">{{ _("Последният автоматичен бекъп не успя: {err}").format(err=last_error) }}</div>{% endif %}
 <div class="row">

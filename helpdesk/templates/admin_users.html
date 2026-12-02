@@ -4,10 +4,29 @@
 <h1>{{ _("Потребители") }}</h1>
 <div class="row">
 <div class="grow">
-  <form class="filters" method="get"><input type="search" name="q" value="{{ q }}" placeholder="{{ _('Търсене') }}"><button class="btn sec">{{ _("Търси") }}</button></form>
-  <div class="panel" style="padding:0">
+  <form class="filters" method="get" id="uflt"><input type="search" name="q" value="{{ q }}" placeholder="{{ _('Търсене') }}"><button class="btn sec">{{ _("Търси") }}</button>
+    {% if q or f.c_name or f.c_account or f.c_dept or f.c_source or f.c_role or f.c_active %}<a href="/admin/users" class="small">{{ _("изчисти") }}</a>{% endif %}
+    <span class="small muted">{{ _("{n} потребители").format(n=users|length) }}</span></form>
+  <div class="panel" style="padding:0;overflow-x:auto">
   <table>
-    <thead><tr><th>{{ _("Име") }}</th><th>{{ _("Имейл / акаунт") }}</th><th>{{ _("Отдел") }}</th><th>{{ _("Източник") }}</th><th>{{ _("Роля / нова парола") }}</th></tr></thead>
+    <thead><tr><th>{{ _("Име") }}</th><th>{{ _("Имейл / акаунт") }}</th><th>{{ _("Отдел") }}</th><th>{{ _("Източник") }}</th><th>{{ _("Роля / нова парола") }}</th></tr>
+    <tr class="colfilters">
+      <th><input form="uflt" type="text" name="c_name" value="{{ f.c_name }}" placeholder="{{ _('име / телефон') }}"></th>
+      <th><input form="uflt" type="text" name="c_account" value="{{ f.c_account }}" placeholder="{{ _('имейл / акаунт') }}"></th>
+      <th><select form="uflt" name="c_dept" onchange="this.form.submit()"><option value="">{{ _("всички") }}</option>
+        <option value="-" {{ 'selected' if f.c_dept == '-' }}>{{ _("(без отдел)") }}</option>
+        {% for dpt in departments %}<option value="{{ dpt }}" {{ 'selected' if f.c_dept == dpt }}>{{ dpt }}</option>{% endfor %}</select></th>
+      <th><select form="uflt" name="c_source" onchange="this.form.submit()"><option value="">{{ _("всички") }}</option>
+        {% for k, l in USER_SOURCES.items() %}<option value="{{ k }}" {{ 'selected' if f.c_source == k }}>{{ _(l) }}</option>{% endfor %}</select></th>
+      <th style="display:flex;gap:6px">
+        <select form="uflt" name="c_role" onchange="this.form.submit()"><option value="">{{ _("всички роли") }}</option>
+          {% for r, l in ROLE_LABELS.items() %}<option value="{{ r }}" {{ 'selected' if f.c_role == r }}>{{ _(l) }}</option>{% endfor %}
+          {% for n, l in LEVELS.items() %}<option value="level{{ n }}" {{ 'selected' if f.c_role == 'level' ~ n }}>{{ _("ИТ специалист") }} · {{ _(l) }}</option>{% endfor %}</select>
+        <select form="uflt" name="c_active" onchange="this.form.submit()"><option value="">{{ _("активни и неактивни") }}</option>
+          <option value="1" {{ 'selected' if f.c_active == '1' }}>{{ _("активни") }}</option>
+          <option value="0" {{ 'selected' if f.c_active == '0' }}>{{ _("неактивни") }}</option></select>
+      </th>
+    </tr></thead>
     <tbody>
     {% for u in users %}
     <tr class="{{ 'muted' if not u.active }}">

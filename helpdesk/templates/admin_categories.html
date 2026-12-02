@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Категории") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<h1>{{ _("Настройки") }}</h1>
+{% include "_admin_tabs.html" %}
+<div class="row">
+<div class="grow panel">
+  <h2>{{ _("Категории на заявките") }}</h2>
+  <p class="small muted">{{ _("Преименуването се прилага и към съществуващите заявки. Редът тук е редът в падащите менюта. Нов ред = нова категория.") }}</p>
+  <form method="post" action="/admin/categories" id="catform">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <table>
+      <thead><tr><th>{{ _("Име (български)") }}</th><th>{{ _("Име (английски)") }}</th><th>{{ _("Заявки") }}</th><th></th></tr></thead>
+      <tbody>
+      {% for bg, en in rows %}
+        <tr>
+          <td><input type="hidden" name="old" value="{{ bg }}"><input type="text" name="bg" value="{{ bg }}" required maxlength="60"></td>
+          <td><input type="text" name="en" value="{{ en }}" maxlength="60"></td>
+          <td class="small">{{ usage.get(bg, 0) }}</td>
+          <td style="white-space:nowrap">
+            <button type="button" class="btn small sec" onclick="mv(this,-1)" title="{{ _('нагоре') }}">↑</button>
+            <button type="button" class="btn small sec" onclick="mv(this,1)" title="{{ _('надолу') }}">↓</button>
+          </td>
+        </tr>
+      {% endfor %}
+        <tr>
+          <td><input type="hidden" name="old" value=""><input type="text" name="bg" placeholder="+ {{ _('нова категория') }}" maxlength="60"></td>
+          <td><input type="text" name="en" placeholder="{{ _('по избор') }}" maxlength="60"></td>
+          <td></td><td></td>
+        </tr>
+      </tbody>
+    </table>
+    <p><button class="btn">{{ _("Запази") }}</button></p>
+  </form>
+</div>
+<div class="side panel">
+  <h2>{{ _("Изтриване на категория") }}</h2>
+  <form method="post" action="/admin/categories/delete" onsubmit="return confirm('{{ _('Да изтрия ли категорията?') }}')">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ _("Категория") }}</label>
+    <select name="name">{% for bg, en in rows %}<option value="{{ bg }}">{{ cat(bg) }} ({{ usage.get(bg, 0) }})</option>{% endfor %}</select>
+    <label>{{ _("Заявките от нея да отидат в") }}</label>
+    <select name="move_to"><option value="">—</option>{% for bg, en in rows %}<option value="{{ bg }}">{{ cat(bg) }}</option>{% endfor %}</select>
+    <p class="small muted">{{ _("Нужно само ако в категорията има заявки.") }}</p>
+    <p><button class="btn small sec" style="color:var(--bad)">{{ _("Изтрий") }}</button></p>
+  </form>
+  <p class="small muted">{{ _("SLA сроковете се настройват отделно (задача 42).") }}</p>
+</div>
+</div>
+<script>
+function mv(btn, d) {
+  const tr = btn.closest('tr'), sib = d < 0 ? tr.previousElementSibling : tr.nextElementSibling;
+  if (!sib || !sib.querySelector('button')) return;  // keep the empty "new" row last
+  d < 0 ? tr.parentNode.insertBefore(tr, sib) : tr.parentNode.insertBefore(sib, tr);
+}
+</script>
+{% endblock %}
