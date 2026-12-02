@@ -18,17 +18,21 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import exports
 from .audit import ACTIONS as AUDIT_ACTIONS
 from .audit import AuditLog
+from .attachments import _defender as defender_path
 from .auth import AuthService
 from .backup import BackupError, BackupService
 from .config import Config, load_config
 from .db import Database, iso, now, parse
 from .i18n import LANGS, N_, category_label, fmt_hours, gettext, human_span, norm_lang, sla_name
+from .kb import KnowledgeBase
 from .mail_intake import MailIntake
 from .monitor import KINDS as MONITOR_KINDS
 from .monitor import MonitorRunner, MonitorService
 from .mailer import Mailer
 from .reports import Reports
 from .security import check_csrf, csrf_token, new_token, token_hash
+from .rating import make_token as make_rate_token
+from .rating import read_token as read_rate_token
 from .settings import Settings
 from .sla_calendar import clock_for
 from .tickets import SOURCES, STATUS_LABELS, STATUSES, TicketService, is_staff
@@ -42,7 +46,7 @@ EVENT_LABELS = {"created": N_("създаде заявката"), "status": N_("
                 "assign": N_("смени отговорника"), "priority": N_("смени приоритета"),
                 "category": N_("смени категорията"), "sla": N_("SLA просрочие"),
                 "transfer": N_("прехвърли заявката"), "merge": N_("обедини заявката с"),
-                "merged_from": N_("обедини в тази заявка")}
+                "merged_from": N_("обедини в тази заявка"), "rated": N_("оцени обслужването")}
 LEVELS = {1: N_("Ниво 1 (младши)"), 2: N_("Ниво 2 (старши)"), 3: N_("Ниво 3 (ръководител)")}
 MON_STATUS = {"up": N_("Работи"), "down": N_("Недостъпна"), "unknown": N_("Без данни")}
 USER_SOURCES = {"local": N_("локален"), "ldap": N_("AD"), "email": N_("имейл"), "agent": N_("агент")}
@@ -62,6 +66,7 @@ class Services:
         self.reports = Reports(cfg, self.db)
         self.monitors = MonitorService(cfg, self.db, self.tickets)
         self.audit = AuditLog(self.db)
+        self.kb = KnowledgeBase(self.db)
 
 
 class Redirect(Exception):
@@ -124,7 +129,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
 
     templates.env.globals.update(
         STATUS_LABELS=STATUS_LABELS, STATUSES=STATUSES, SOURCES=SOURCES, ROLE_LABELS=ROLE_LABELS,
-        EVENT_LABELS=EVENT_LABELS, USER_SOURCES=USER_SOURCES, MON_STATUS=MON_STATUS, LEVELS=LEVELS, LANGS=LANGS, cfg=cfg, fmt_dt=fmt_dt,
+        EVENT_LABELS=EVENT_LABELS, USER_SOURCES=USER_SOURCES, MON_STATUS=MON_STATUS, LEVELS=LEVELS,
+        # changes with every update of the stylesheet, so browsers never keep an old copy
+        static_v=int((HERE / "static" / "style.css").stat().st_mtime), LANGS=LANGS, cfg=cfg, fmt_dt=fmt_dt,
         is_staff=is_staff,
     )
     templates.env.filters["fromjson"] = lambda v: json.loads(v) if v else {}
@@ -336,20 +343,32 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     def tickets_list(request: Request, status: str = "", assignee: str = "", priority: str = "",
                      category: str = "", q: str = "", source: str = "", sort: str = "", dir: str = "",
                      c_number: str = "", c_subject: str = "", c_requester: str = "", c_sla: str = "",
-                     c_from: str = "", c_to: str = "", export: str = ""):
+                     c_from: str = "", c_to: str = "", export: str = "", page: int = 1, per: int = 50):
         u = require_user(request)
         col = {"number": c_number, "subject": c_subject, "requester": c_requester if is_staff(u) else "",
                "sla": c_sla if is_staff(u) else "", "created_from": parse_date(c_from),
                "created_to": parse_date(c_to)}
-        rows = s.tickets.list(user=u, status=status or None, assignee=assignee or None,
-                              priority=priority or None, category=category or None, q=q or None,
-                              source=source or None, sort=sort or None, desc=(dir == "desc"), col=col,
-                              limit=5000 if export else 500)
+        per = per if per in (25, 50, 100, 200) else 50
+        page = max(1, page)
+        common = dict(user=u, status=status or None, assignee=assignee or None, priority=priority or None,
+                      category=category or None, q=q or None, source=source or None, sort=sort or None,
+                      desc=(dir == "desc"), col=col)
+        if export == "xlsx":  # task 16: the list exactly as filtered (all pages)
+            rows = s.tickets.list(**common, limit=20000)
+            return xlsx_response(tickets_workbook(rows, lang_of(request)), "tickets")
+        rows, total = s.tickets.list(**common, limit=per, offset=(page - 1) * per, with_total=True)
+        pages = max(1, -(-total // per))
+        if page > pages:
+            page = pages
+            rows, total = s.tickets.list(**common, limit=per, offset=(page - 1) * per, with_total=True)
         f = {"status": status, "assignee": assignee, "priority": priority, "category": category, "q": q,
              "source": source, "sort": sort, "dir": dir, "c_number": c_number, "c_subject": c_subject,
              "c_requester": c_requester, "c_sla": c_sla, "c_from": c_from, "c_to": c_to}
-        if export == "xlsx":  # task 16: the list exactly as filtered
-            return xlsx_response(tickets_workbook(rows, lang_of(request)), "tickets")
+
+        def page_url(n: int, per_page: int = per) -> str:
+            from urllib.parse import urlencode
+            params = {k: v for k, v in f.items() if v}
+            return "/tickets?" + urlencode({**params, "page": n, "per": per_page})
 
         def sort_url(col: str) -> str:
             """Header link: same filters, sort by col; clicking the active column flips the direction."""
@@ -357,10 +376,10 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             new_dir = "asc" if (f["sort"] == col and f["dir"] == "desc") else \
                       ("desc" if f["sort"] == col else ("desc" if col in ("created", "number") else "asc"))
             params = {k: v for k, v in f.items() if v and k not in ("sort", "dir")}
-            return "/tickets?" + urlencode({**params, "sort": col, "dir": new_dir})
+            return "/tickets?" + urlencode({**params, "sort": col, "dir": new_dir, "per": per})
 
         return render(request, "tickets.html", u, tickets=rows, staff=s.tickets.staff() if is_staff(u) else [],
-                      f=f, sort_url=sort_url)
+                      f=f, sort_url=sort_url, page_url=page_url, page=page, pages=pages, total=total, per=per)
 
     @app.get("/tickets/new", response_class=HTMLResponse)
     def ticket_new_page(request: Request):
@@ -398,11 +417,25 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
                 priority = "P2"  # P1 is set by IT only
         t = s.tickets.create(requester_id=requester_id, subject=subject, description=description, category=category,
                              priority=priority, source=source, created_by_id=u["id"], assignee_id=assignee)
+        refused = await save_uploads(request, t["id"], files)
+        flash_t(request, "Заявка {n} е регистрирана.", n=t["number"])
+        if refused:
+            flash_refused(request, refused, prefix=T(request)("Заявка {n} е регистрирана.").format(n=t["number"]))
+        return RedirectResponse(f"/tickets/{t['id']}", 303)
+
+    async def save_uploads(request: Request, ticket_id: int, files, comment_id: int | None = None) -> list[str]:
+        """Store uploaded files; returns 'name: reason' for each refused one (task 24)."""
+        refused = []
         for f in files or []:
             if f.filename:
-                s.tickets.add_attachment(t["id"], f.filename, await f.read(), f.content_type)
-        flash_t(request, "Заявка {n} е регистрирана.", n=t["number"])
-        return RedirectResponse(f"/tickets/{t['id']}", 303)
+                _id, err = s.tickets.attach(ticket_id, f.filename, await f.read(), f.content_type, comment_id)
+                if err:
+                    refused.append(f"{f.filename}: {T(request)(err)}")
+        return refused
+
+    def flash_refused(request: Request, refused: list[str], prefix: str = "") -> None:
+        msg = T(request)("Не са приети файлове: {list}").format(list="; ".join(refused))
+        request.session["flash"] = {"msg": (prefix + " " + msg).strip(), "kind": "error"}
 
     def load_ticket(request: Request, ticket_id: int):
         u = require_user(request)
@@ -427,6 +460,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
                       attachments=s.tickets.attachments(ticket_id), events=events, names=names,
                       staff=s.tickets.staff() if staff_view else [], device=device,
                       can_reassign=staff_view and s.tickets.can_reassign(u, t),
+                      rate_token=make_rate_token(cfg, t["id"]) if u["id"] == t["requester_id"] else "",
+                      canned=s.kb.replies() if staff_view else [],
+                      kb_articles=s.kb.search(include_internal=False, limit=300) if staff_view else [],
                       merged_into=merged_into, merged_from=[s.tickets.number(r["id"]) for r in merged_from])
 
     @app.post("/tickets/{ticket_id}/comment")
@@ -436,9 +472,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         u, t = load_ticket(request, ticket_id)
         csrf(request, csrf_t)
         cid = s.tickets.add_comment(ticket_id, u, body, internal=bool(internal))
-        for f in files or []:
-            if f.filename:
-                s.tickets.add_attachment(ticket_id, f.filename, await f.read(), f.content_type, comment_id=cid)
+        refused = await save_uploads(request, ticket_id, files, cid)
+        if refused:
+            flash_refused(request, refused)
         if new_status:
             s.tickets.change_status(ticket_id, u, new_status)
         return RedirectResponse(f"/tickets/{ticket_id}", 303)
@@ -687,7 +723,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         bh = dict(cfg["business_hours"])
         bh["holidays_text"] = "\n".join(str(h) for h in bh.get("holidays") or [])
         return render(request, "admin_settings.html", u, smtp=cfg["smtp"], imap=cfg["imap"],
-                      bh=bh, notify=cfg["notify"],
+                      bh=bh, notify=cfg["notify"], outbox=cfg["outbox"],
+                      att=cfg["attachments"], att_allowed=", ".join(sorted(s.tickets.policy.allowed())),
+                      defender=bool(defender_path()),
                       smtp_security=s.mailer.security(),
                       smtp_has_pw=s.settings.has_secret("smtp", "password"),
                       imap_has_pw=s.settings.has_secret("imap", "password"))
@@ -780,6 +818,37 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             flash(request, "Записано.")
         return RedirectResponse("/admin/settings#hours", 303)
 
+    @app.post("/admin/settings/attachments")
+    def admin_settings_attachments(request: Request, allowed: str = Form(""), max_mb: str = Form("15"),
+                                   antivirus: str = Form("auto"), csrf_t: str = Form(None, alias="csrf")):
+        u = require_admin(request)
+        csrf(request, csrf_t)
+        from .attachments import ALWAYS_BLOCKED
+        exts = sorted({e.strip().lower().lstrip(".") for e in allowed.replace(";", ",").replace(" ", ",").split(",")
+                       if e.strip()} - ALWAYS_BLOCKED)
+        try:
+            mb = min(200.0, max(0.1, float(max_mb.replace(",", "."))))
+        except ValueError:
+            mb = 15.0
+        s.settings.save("attachments", {"allowed": exts, "max_mb": mb,
+                                        "antivirus": antivirus if antivirus in ("auto", "required", "off") else "auto"})
+        audit(request, u, "settings", target="attachments", details=f"max_mb={mb} antivirus={antivirus} types={len(exts)}")
+        flash(request, "Записано.")
+        return RedirectResponse("/admin/settings#files", 303)
+
+    @app.post("/admin/settings/outbox")
+    def admin_settings_outbox(request: Request, keep_sent_days: str = Form("90"), keep_failed_days: str = Form("365"),
+                              csrf_t: str = Form(None, alias="csrf")):
+        u = require_admin(request)
+        csrf(request, csrf_t)
+        sent = int_in(keep_sent_days, 1, 3650, 90)
+        failed = max(sent, int_in(keep_failed_days, 1, 3650, 365))
+        s.settings.save("outbox", {"keep_sent_days": sent, "keep_failed_days": failed})
+        removed = s.mailer.prune()
+        audit(request, u, "settings", target="outbox", details=f"sent={sent}d failed={failed}d removed={removed}")
+        flash_t(request, "Записано. Изтрити стари писма: {n}.", n=removed)
+        return RedirectResponse("/admin/settings#outbox", 303)
+
     @app.post("/admin/settings/notify")
     def admin_settings_notify(request: Request, new_ticket_staff: str = Form("all"),
                               csrf_t: str = Form(None, alias="csrf")):
@@ -861,6 +930,52 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         audit(request, u, "categories", target=name, details=f"deleted; {used} tickets → {move_to}" if used else "deleted")
         flash_t(request, "Категорията „{name}“ е изтрита.", name=name)
         return RedirectResponse("/admin/categories", 303)
+
+    # ---- SLA targets (task 42) -------------------------------------------------------------
+
+    @app.get("/admin/sla", response_class=HTMLResponse)
+    def admin_sla(request: Request):
+        u = require_admin(request)
+        rows = [{"p": p, **cfg["sla"][p], "name_en": sla_name(cfg, p, "en")} for p in cfg.priorities]
+        act = ",".join("?" * 4)
+        active = s.db.one(f"SELECT COUNT(*) n FROM tickets WHERE status IN ({act})",
+                          ("new", "open", "in_progress", "waiting"))["n"]
+        return render(request, "admin_sla.html", u, rows=rows, active=active)
+
+    @app.post("/admin/sla")
+    async def admin_sla_save(request: Request):
+        u = require_admin(request)
+        form = await request.form()
+        csrf(request, form.get("csrf"))
+        new, errors = {}, []
+        for p in cfg.priorities:
+            name = str(form.get(f"name_{p}", "")).strip()[:40] or cfg["sla"][p]["name"]
+            name_en = str(form.get(f"name_en_{p}", "")).strip()[:40]
+            try:
+                resp = float(str(form.get(f"resp_{p}", "")).replace(",", "."))
+                res = float(str(form.get(f"res_{p}", "")).replace(",", "."))
+            except ValueError:
+                errors.append(p)
+                continue
+            if not (0 < resp <= res <= 24 * 365):
+                errors.append(p)
+                continue
+            new[p] = {"name": name, "name_en": name_en, "response_hours": resp, "resolve_hours": res}
+        if errors:
+            flash_t(request, "Невалидни срокове за {list}: реакцията трябва да е по-голяма от 0 и не повече от решаването.",
+                    "error", list=", ".join(errors))
+            return RedirectResponse("/admin/sla", 303)
+        old = {p: (cfg["sla"][p]["response_hours"], cfg["sla"][p]["resolve_hours"]) for p in cfg.priorities}
+        s.settings.save("sla", new)
+        changed = "; ".join(f"{p}: {old[p][0]}/{old[p][1]} → {new[p]['response_hours']}/{new[p]['resolve_hours']} h"
+                            for p in new if old[p] != (new[p]["response_hours"], new[p]["resolve_hours"]))
+        n = s.tickets.recompute_due() if form.get("recompute") else 0
+        audit(request, u, "settings", target="SLA", details=(changed or "names") + (f"; recalculated {n}" if n else ""))
+        if n:
+            flash_t(request, "Записано. Сроковете на {n} активни заявки са преизчислени.", n=n)
+        else:
+            flash(request, "Записано.")
+        return RedirectResponse("/admin/sla", 303)
 
     # ---- audit log (task 25) ---------------------------------------------------------------
 
@@ -982,6 +1097,122 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         except BackupError as e:
             flash_t(request, "Файлът не е валиден бекъп: {err}", "error", err=T(request)(str(e)))
         return RedirectResponse("/admin/backup", 303)
+
+    # ---- knowledge base and ready replies (task 15) ----------------------------------------
+
+    @app.get("/kb", response_class=HTMLResponse)
+    def kb_list(request: Request, q: str = "", category: str = ""):
+        u = require_user(request)
+        arts = s.kb.search(q, category if category in cfg.categories else "", include_internal=is_staff(u))
+        return render(request, "kb_list.html", u, articles=arts, q=q, category=category)
+
+    @app.get("/kb/suggest")
+    def kb_suggest(request: Request, q: str = ""):
+        require_user(request)
+        return JSONResponse([{"id": r["id"], "title": r["title"]} for r in s.kb.suggest(q)])
+
+    @app.get("/kb/replies", response_class=HTMLResponse)
+    def kb_replies(request: Request, edit: int = 0):
+        u = require_staff(request)
+        return render(request, "kb_replies.html", u, replies=s.kb.replies(), editing=s.kb.reply(edit) if edit else None)
+
+    @app.post("/kb/replies/save")
+    def kb_reply_save(request: Request, id: str = Form(""), title: str = Form(""), body: str = Form(""),
+                      csrf_t: str = Form(None, alias="csrf")):
+        u = require_staff(request)
+        csrf(request, csrf_t)
+        if not title.strip() or not body.strip():
+            flash(request, "Въведете заглавие и текст.", "error")
+        else:
+            s.kb.save_reply(title.strip()[:120], body.strip()[:5000], u["id"],
+                            int(id) if id.isdigit() and s.kb.reply(int(id)) else None)
+            flash(request, "Записано.")
+        return RedirectResponse("/kb/replies", 303)
+
+    @app.post("/kb/replies/{rid}/delete")
+    def kb_reply_delete(request: Request, rid: int, csrf_t: str = Form(None, alias="csrf")):
+        require_staff(request)
+        csrf(request, csrf_t)
+        s.kb.delete_reply(rid)
+        flash(request, "Изтрито.")
+        return RedirectResponse("/kb/replies", 303)
+
+    @app.get("/kb/new", response_class=HTMLResponse)
+    def kb_new(request: Request):
+        u = require_staff(request)
+        return render(request, "kb_edit.html", u, a={"id": None, "title": "", "body": "", "category": "", "public": 1})
+
+    @app.get("/kb/{aid}", response_class=HTMLResponse)
+    def kb_view(request: Request, aid: int):
+        u = require_user(request)
+        a = s.kb.get(aid)
+        if not a or (not a["public"] and not is_staff(u)):
+            raise HTTPException(404)
+        s.kb.viewed(aid)
+        return render(request, "kb_view.html", u, a=a)
+
+    @app.get("/kb/{aid}/edit", response_class=HTMLResponse)
+    def kb_edit(request: Request, aid: int):
+        u = require_staff(request)
+        a = s.kb.get(aid)
+        if not a:
+            raise HTTPException(404)
+        return render(request, "kb_edit.html", u, a=dict(a))
+
+    @app.post("/kb/save")
+    def kb_save(request: Request, id: str = Form(""), title: str = Form(""), body: str = Form(""),
+                category: str = Form(""), public: str = Form(""), csrf_t: str = Form(None, alias="csrf")):
+        u = require_staff(request)
+        csrf(request, csrf_t)
+        data = {"title": title.strip()[:200], "body": body.strip()[:50000],
+                "category": category if category in cfg.categories else "", "public": 1 if public else 0}
+        if not data["title"] or not data["body"]:
+            flash(request, "Въведете заглавие и текст.", "error")
+            return render(request, "kb_edit.html", u, a={**data, "id": int(id) if id.isdigit() else None},
+                          status_code=400)
+        aid = s.kb.save(data, u["id"], int(id) if id.isdigit() and s.kb.get(int(id)) else None)
+        flash(request, "Записано.")
+        return RedirectResponse(f"/kb/{aid}", 303)
+
+    @app.post("/kb/{aid}/delete")
+    def kb_delete(request: Request, aid: int, csrf_t: str = Form(None, alias="csrf")):
+        u = require_staff(request)
+        csrf(request, csrf_t)
+        a = s.kb.get(aid)
+        if a:
+            s.kb.delete(aid)
+            audit(request, u, "kb_delete", target=a["title"])
+        flash(request, "Изтрито.")
+        return RedirectResponse("/kb", 303)
+
+    # ---- satisfaction survey (task 14) -----------------------------------------------------
+
+    @app.get("/rate/{token}", response_class=HTMLResponse)
+    def rate_page(request: Request, token: str, score: int = 0):
+        tid = read_rate_token(cfg, token)
+        t = s.tickets.get(tid) if tid else None
+        if not t:
+            raise HTTPException(404)
+        saved = False
+        if 1 <= score <= 5:
+            saved = s.tickets.rate(t["id"], score)
+            t = s.tickets.get(t["id"])
+        return render(request, "rate.html", current_user(request), t=t, token=token, saved=saved,
+                      can_rate=t["status"] in ("resolved", "closed"))
+
+    @app.post("/rate/{token}")
+    def rate_save(request: Request, token: str, score: int = Form(0), comment: str = Form(""),
+                  csrf_t: str = Form(None, alias="csrf")):
+        csrf(request, csrf_t)
+        tid = read_rate_token(cfg, token)
+        t = s.tickets.get(tid) if tid else None
+        if not t:
+            raise HTTPException(404)
+        if s.tickets.rate(t["id"], score or t["rating"] or 0, comment):
+            flash(request, "Благодарим за оценката!")
+        else:
+            flash(request, "Оценка може да се даде само на решена заявка.", "error")
+        return RedirectResponse(f"/rate/{token}", 303)
 
     # ---- systems monitoring (task 41) ------------------------------------------------------
 
@@ -1164,7 +1395,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             # list these tickets later. A device token alone is not enough (task 23).
             s.db.run("UPDATE tickets SET agent_token_hash=? WHERE id=?", (token_hash(user_token), t["id"]))
         if screenshot is not None and screenshot.filename:
-            s.tickets.add_attachment(t["id"], screenshot.filename, await screenshot.read(), screenshot.content_type)
+            _aid, err = s.tickets.attach(t["id"], screenshot.filename, await screenshot.read(), screenshot.content_type)
+            if err:
+                log.warning("agent screenshot for %s refused: %s", t["number"], err)
         return {"id": t["id"], "number": t["number"], "url": f"{s.cfg['server']['base_url'].rstrip('/')}/tickets/{t['id']}"}
 
     @app.get("/api/agent/tickets")

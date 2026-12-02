@@ -18,7 +18,7 @@ from .db import Database
 
 log = logging.getLogger("helpdesk.settings")
 
-SECTIONS = ("smtp", "imap", "backup", "business_hours", "notify", "categories")
+SECTIONS = ("smtp", "imap", "backup", "business_hours", "notify", "categories", "attachments", "outbox", "sla")
 SECRET_FIELDS = {("smtp", "password"), ("imap", "password")}
 ENC_PREFIX = "enc:"
 

@@ -68,6 +68,16 @@ class Reports:
                for r in resolved]
         sla_ok = [r for r in resolved if not r["resolve_breached"]]
         sla_pct = round(100 * len(sla_ok) / len(resolved)) if resolved else None
+        # task 14: ratings given in the period
+        rated = q(f"SELECT t.rating FROM tickets t WHERE t.rating IS NOT NULL AND t.rated_at >= ? AND t.rated_at < ?"
+                  f"{f_sql}", (since, until, *f_args))
+        scores = [r["rating"] for r in rated]
+        rating_avg = round(sum(scores) / len(scores), 2) if scores else None
+        rating_pos = round(100 * sum(1 for x in scores if x >= 4) / len(scores)) if scores else None
+        rating_by_tech = [dict(r) for r in q(
+            "SELECT COALESCE(u.name, ?) k, ROUND(AVG(t.rating), 2) avg, COUNT(*) n FROM tickets t"
+            " LEFT JOIN users u ON u.id=t.assignee_id WHERE t.rating IS NOT NULL AND t.rated_at >= ?"
+            f" AND t.rated_at < ?{f_sql} GROUP BY k ORDER BY avg DESC", (UNASSIGNED, since, until, *f_args))]
 
         def group(sql: str, args: tuple = ()):
             return [dict(r) for r in q(sql, args)]
@@ -118,6 +128,8 @@ class Reports:
             "avg_response": sum(resp) / len(resp) if resp else None,
             "avg_resolve": sum(res) / len(res) if res else None,
             "sla_pct": sla_pct,
+            "rating_avg": rating_avg, "rating_n": len(scores), "rating_pos": rating_pos,
+            "rating_by_tech": rating_by_tech,
             "by_category": by_category,
             "by_source": by_source,
             "by_department": by_department,

@@ -45,6 +45,8 @@
   <div class="kpi"><div class="l">{{ _("Средна реакция") }}</div><div class="v">{{ fmt_hours(d.avg_response) }}</div></div>
   <div class="kpi"><div class="l">{{ _("Средно решаване") }}</div><div class="v">{{ fmt_hours(d.avg_resolve) }}</div></div>
   <div class="kpi"><div class="l">{{ _("Решени в SLA срок") }}</div><div class="v">{{ d.sla_pct ~ '%' if d.sla_pct is not none else '-' }}</div></div>
+  <div class="kpi"><div class="l">{{ _("Оценка (средна)") }}</div><div class="v">{% if d.rating_avg is not none %}<span style="color:#f2b01e">★</span> {{ d.rating_avg }}{% else %}-{% endif %}</div>
+    <div class="small muted">{{ _("{n} оценки, {p}% доволни").format(n=d.rating_n, p=d.rating_pos) if d.rating_n else '' }}</div></div>
 </div>
 
 {% if d.activity %}
@@ -124,6 +126,12 @@
   <div class="panel"><h2>{{ _("По канал") }}</h2>{{ bars(d.by_source, source_label) }}</div>
   <div class="panel"><h2>{{ _("По отдел (топ 10)") }}</h2>{{ bars(d.by_department, _) }}</div>
   <div class="panel"><h2>{{ _("По потребител (топ 10)") }}</h2>{{ bars(d.by_requester, _) }}</div>
+  <div class="panel"><h2>{{ _("Оценки по ИТ служител") }}</h2>
+    <table><thead><tr><th>{{ _("Служител") }}</th><th>{{ _("Средна оценка") }}</th><th>{{ _("Брой") }}</th></tr></thead><tbody>
+    {% for a in d.rating_by_tech %}<tr><td>{{ _(a.k) }}</td><td><span style="color:#f2b01e">★</span> {{ a.avg }}</td><td>{{ a.n }}</td></tr>
+    {% else %}<tr><td colspan="3" class="muted">{{ _("Няма данни") }}</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
   <div class="panel"><h2>{{ _("Натовареност на ИТ") }}</h2>
     <table><thead><tr><th>{{ _("Служител") }}</th><th>{{ _("Активни") }}</th><th>{{ _("Решени за периода") }}</th></tr></thead><tbody>
     {% for a in d.by_assignee %}<tr><td>{{ _(a.k) }}</td><td>{{ a.open_n }}</td><td>{{ a.resolved_n }}</td></tr>

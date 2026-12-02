@@ -183,6 +183,26 @@ CREATE TABLE IF NOT EXISTS audit_log (           -- task 25: who changed what (a
 );
 CREATE INDEX IF NOT EXISTS ix_audit_ts ON audit_log(ts);
 
+CREATE TABLE IF NOT EXISTS kb_articles (         -- task 15: knowledge base
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT '',
+    public INTEGER NOT NULL DEFAULT 1,        -- 1 = everyone, 0 = IT only
+    views INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS canned_responses (    -- task 15: ready replies for IT
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_by INTEGER,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,                     -- section:<name> (JSON) or a plain state value
     value TEXT NOT NULL
@@ -263,6 +283,10 @@ class Database:
             c.execute("CREATE INDEX IF NOT EXISTS ix_tickets_agent_token ON tickets(agent_token_hash)")
             if "merged_into" not in tcols:
                 c.execute("ALTER TABLE tickets ADD COLUMN merged_into INTEGER")  # task 29
+            if "rating" not in tcols:  # task 14: satisfaction survey
+                c.execute("ALTER TABLE tickets ADD COLUMN rating INTEGER")
+                c.execute("ALTER TABLE tickets ADD COLUMN rating_comment TEXT DEFAULT ''")
+                c.execute("ALTER TABLE tickets ADD COLUMN rated_at TEXT")
 
     def one(self, sql: str, args: tuple = ()) -> sqlite3.Row | None:
         with self.tx() as c:

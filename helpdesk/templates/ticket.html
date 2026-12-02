@@ -41,6 +41,31 @@
     <form method="post" action="/tickets/{{ t.id }}/comment" enctype="multipart/form-data">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label>{{ _('Отговор') if is_staff(user) else _('Добави коментар') }}</label>
+      {% if is_staff(user) and (canned or kb_articles) %}
+      <select id="insert-tpl" style="width:auto;margin-bottom:6px" onchange="insertTpl(this)">
+        <option value="">{{ _("Вмъкни…") }}</option>
+        {% if canned %}<optgroup label="{{ _('Готови отговори') }}">{% for r in canned %}<option value="r{{ loop.index0 }}">{{ r.title }}</option>{% endfor %}</optgroup>{% endif %}
+        {% if kb_articles %}<optgroup label="{{ _('Връзка към статия') }}">{% for a in kb_articles %}<option value="a{{ loop.index0 }}">{{ a.title }}</option>{% endfor %}</optgroup>{% endif %}
+      </select>
+      <a class="small" href="/kb/replies" style="margin-left:6px">{{ _("управление") }}</a>
+      <script>
+        const TPL_R = {{ canned|map(attribute='body')|list|tojson }};
+        const TPL_A = {{ kb_articles|map(attribute='id')|list|tojson }};
+        const TPL_AT = {{ kb_articles|map(attribute='title')|list|tojson }};
+        const TPL_VARS = {name: {{ (requester.name if requester else '')|tojson }}, number: {{ t.number|tojson }}, agent: {{ user.name|tojson }}};
+        function insertTpl(sel) {
+          const v = sel.value; sel.value = "";
+          if (!v) return;
+          let text;
+          if (v[0] === "r") text = TPL_R[+v.slice(1)].replace(/\{(name|number|agent)\}/g, (m, k) => TPL_VARS[k]);
+          else { const i = +v.slice(1); text = TPL_AT[i] + ": " + location.origin + "/kb/" + TPL_A[i]; }
+          const ta = sel.form.querySelector("textarea[name=body]");
+          const pos = ta.selectionStart ?? ta.value.length;
+          ta.value = ta.value.slice(0, pos) + text + ta.value.slice(pos);
+          ta.focus();
+        }
+      </script>
+      {% endif %}
       <textarea name="body" rows="4"></textarea>
       <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px">
         <input type="file" name="files" multiple>
@@ -59,6 +84,18 @@
   </div>
   {% endif %}
 
+  {% if rate_token and t.status in ('resolved', 'closed') %}
+  <div class="panel">
+    <b>{{ _("Оценете обслужването") }}</b>{% if t.rating %} <span class="small muted">({{ _("вашата оценка: {n} от 5").format(n=t.rating) }})</span>{% endif %}
+    <div class="stars small" style="margin-top:6px">{% for n in range(1, 6) %}<a href="/rate/{{ rate_token }}?score={{ n }}" class="{{ 'on' if t.rating and n <= t.rating }}" title="{{ n }}">★</a>{% endfor %}</div>
+  </div>
+  {% endif %}
+  {% if is_staff(user) and t.rating %}
+  <div class="panel">
+    <b>{{ _("Оценка от потребителя") }}:</b> <span style="color:#f2b01e">{{ '★' * t.rating }}</span><span style="color:#d3d9e2">{{ '★' * (5 - t.rating) }}</span> ({{ t.rating }}/5)
+    {% if t.rating_comment %}<div class="body small" style="margin-top:6px">{{ t.rating_comment }}</div>{% endif %}
+  </div>
+  {% endif %}
   {% if not is_staff(user) and t.status == 'resolved' %}
   <div class="panel">
     <b>{{ _("Проблемът решен ли е?") }}</b>

@@ -37,7 +37,7 @@
 </form>
 
 <div class="panel" style="padding:0;overflow-x:auto">
-<table>
+<table class="tickets-table">
   {% macro th(col, label) %}<th><a class="sort {{ 'on' if f.sort == col }}" href="{{ sort_url(col) }}" title="{{ _('Подреди') }}">{{ label }}<span class="arr">{{ ('▼' if f.dir == 'desc' else '▲') if f.sort == col else '↕' }}</span></a></th>{% endmacro %}
   <thead>
   <tr>
@@ -77,14 +77,14 @@
   <tbody>
   {% for t in tickets %}
     <tr>
-      <td><a href="/tickets/{{ t.id }}"><b>{{ t.number }}</b></a></td>
-      <td><a href="/tickets/{{ t.id }}">{{ t.subject }}</a><div class="small muted">{{ cat(t.category) }} · {{ _(SOURCES[t.source]) }}</div></td>
-      {% if is_staff(user) %}<td>{{ t.requester_name }}<div class="small muted">{{ t.requester_department }}</div></td>{% endif %}
-      <td><span class="pr pr-{{ t.priority }}">{{ t.priority }}</span></td>
-      <td><span class="badge st-{{ t.status }}">{{ _(STATUS_LABELS[t.status]) }}</span></td>
+      <td class="c-num"><a href="/tickets/{{ t.id }}"><b>{{ t.number }}</b></a></td>
+      <td class="c-subj"><a href="/tickets/{{ t.id }}">{{ t.subject }}</a><div class="small muted">{{ cat(t.category) }} · {{ _(SOURCES[t.source]) }}</div></td>
+      {% if is_staff(user) %}<td data-label="{{ _('Подател') }}">{{ t.requester_name }}<div class="small muted">{{ t.requester_department }}</div></td>{% endif %}
+      <td class="c-pr"><span class="pr pr-{{ t.priority }}">{{ t.priority }}</span></td>
+      <td class="c-st"><span class="badge st-{{ t.status }}">{{ _(STATUS_LABELS[t.status]) }}</span></td>
       {% if is_staff(user) %}
-      <td>{{ t.assignee_name or '—' }}</td>
-      <td>
+      <td data-label="{{ _('Отговорник') }}">{{ t.assignee_name or '—' }}</td>
+      <td data-label="SLA">
         {% if t.status not in ('resolved', 'closed') %}
           {% set rs, rt = sla_state(t, 'resolve') %}
           {% if not t.first_response_at %}{% set ps, pt = sla_state(t, 'response') %}<div class="sla sla-{{ ps }}">{{ _("реакция") }}: {{ pt }}</div>{% endif %}
@@ -92,7 +92,7 @@
         {% else %}<span class="sla {{ 'sla-breach' if t.resolve_breached else 'sla-done' }}">{{ _('просрочена') if t.resolve_breached else _('в срок') }}</span>{% endif %}
       </td>
       {% endif %}
-      <td class="small">{{ fmt_dt(t.created_at) }}</td>
+      <td class="small" data-label="{{ _('Създадена') }}">{{ fmt_dt(t.created_at) }}</td>
     </tr>
   {% else %}
     <tr><td colspan="8" class="empty">{{ _("Няма заявки.") }}</td></tr>
@@ -100,5 +100,23 @@
   </tbody>
 </table>
 </div>
-{% if tickets|length >= 500 %}<p class="small muted">{{ _("Показани са първите 500 - стеснете филтъра или изтеглете Excel.") }}</p>{% endif %}
+<div class="pager">
+  <span class="small muted">{{ _("{a}–{b} от {n}").format(a=(page - 1) * per + 1 if total else 0, b=(page - 1) * per + tickets|length, n=total) }}</span>
+  {% if pages > 1 %}
+  <span class="pages">
+    {% if page > 1 %}<a href="{{ page_url(page - 1) }}">‹ {{ _("назад") }}</a>{% endif %}
+    {% set shown = [] %}
+    {% for n in range(1, pages + 1) %}
+      {% if n == 1 or n == pages or (n - page)|abs <= 2 %}
+        {% if shown and n - shown[-1] > 1 %}<span class="muted">…</span>{% endif %}
+        {% if n == page %}<b>{{ n }}</b>{% else %}<a href="{{ page_url(n) }}">{{ n }}</a>{% endif %}
+        {% if shown.append(n) %}{% endif %}
+      {% endif %}
+    {% endfor %}
+    {% if page < pages %}<a href="{{ page_url(page + 1) }}">{{ _("напред") }} ›</a>{% endif %}
+  </span>
+  {% endif %}
+  <span class="small">{{ _("на страница") }}:
+    {% for n in (25, 50, 100, 200) %}{% if n == per %}<b>{{ n }}</b>{% else %}<a href="{{ page_url(1, n) }}">{{ n }}</a>{% endif %} {% endfor %}</span>
+</div>
 {% endblock %}

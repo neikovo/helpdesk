@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .config import Config
 from .db import Database, iso, now, parse
+from .attachments import AttachmentPolicy
 from .i18n import N_, gettext, norm_lang
 from .sla_calendar import clock_for
 from .mailer import Mailer
@@ -53,6 +54,7 @@ class TicketService:
         self.cfg = cfg
         self.db = db
         self.mailer = mailer
+        self.policy = AttachmentPolicy(cfg)
 
     # ---- helpers ---------------------------------------------------------------------------
 
@@ -142,7 +144,7 @@ class TicketService:
     def list(self, *, user, status: str | None = None, assignee: str | None = None, priority: str | None = None,
              category: str | None = None, q: str | None = None, mine: bool = False, limit: int = 500,
              source: str | None = None, sort: str | None = None, desc: bool = False,
-             col: dict | None = None) -> list[dict]:
+             col: dict | None = None, offset: int = 0, with_total: bool = False):
         """`col` = per-column filters from the table header (task 17): number, subject, requester, sla,
         created_from / created_to (dates, local time)."""
         where, args = [], []
@@ -212,13 +214,18 @@ class TicketService:
                " LEFT JOIN users a ON a.id=t.assignee_id")
         if where:
             sql += " WHERE " + " AND ".join(where)
+        total = None
+        if with_total:  # task 28: total for the page links
+            total = self.db.one(f"SELECT COUNT(*) n FROM ({sql})", tuple(args))["n"]
         if sort in SORT_COLUMNS:
             direction = "DESC" if desc else "ASC"
-            sql += f" ORDER BY {SORT_COLUMNS[sort]} {direction}, t.id DESC LIMIT ?"
+            sql += f" ORDER BY {SORT_COLUMNS[sort]} {direction}, t.id DESC LIMIT ? OFFSET ?"
         else:
-            sql += " ORDER BY CASE WHEN t.status IN ('resolved','closed') THEN 1 ELSE 0 END, t.priority, t.id DESC LIMIT ?"
-        args.append(limit)
-        return [self._decorate(r) for r in self.db.all(sql, tuple(args))]
+            sql += (" ORDER BY CASE WHEN t.status IN ('resolved','closed') THEN 1 ELSE 0 END, t.priority, t.id DESC"
+                    " LIMIT ? OFFSET ?")
+        args += [limit, max(0, offset)]
+        rows = [self._decorate(r) for r in self.db.all(sql, tuple(args))]
+        return (rows, total) if with_total else rows
 
     def comments(self, ticket_id: int, include_internal: bool):
         sql = ("SELECT c.*, u.name AS author_name, u.role AS author_role FROM comments c"
@@ -438,6 +445,51 @@ class TicketService:
             self._event(c, ticket_id, actor["id"], "category", t["category"], category)
         return True
 
+    def rate(self, ticket_id: int, score: int, comment: str | None = None) -> bool:
+        """Task 14: store the requester's rating (1-5) of a resolved/closed ticket; can be changed later."""
+        t = self.get(ticket_id)
+        if not t or t["status"] not in ("resolved", "closed") or not 1 <= int(score) <= 5:
+            return False
+        with self.db.tx() as c:
+            if comment is None:
+                c.execute("UPDATE tickets SET rating=?, rated_at=? WHERE id=?", (int(score), iso(now()), ticket_id))
+            else:
+                c.execute("UPDATE tickets SET rating=?, rating_comment=?, rated_at=? WHERE id=?",
+                          (int(score), comment.strip()[:2000], iso(now()), ticket_id))
+            if t["rating"] != int(score):
+                self._event(c, ticket_id, t["requester_id"], "rated", str(t["rating"] or ""), str(int(score)))
+        if int(score) <= 2 and t["rating"] != int(score):
+            # a poor rating goes to the assignee so it is not missed
+            if t["assignee_id"]:
+                a = self.db.one("SELECT email FROM users WHERE id=?", (t["assignee_id"],))
+                if a and a["email"]:
+                    self.mailer.low_rating(self.get(ticket_id), a["email"], int(score), comment or "")
+        return True
+
+    def recompute_due(self) -> int:
+        """Task 42: after the SLA targets change, recalculate due times of active tickets from their creation
+        time, the new targets and the time spent waiting. Returns how many tickets were updated."""
+        ts = now()
+        n = 0
+        act = ",".join("?" * len(ACTIVE_STATUSES))
+        for t in self.db.all(f"SELECT * FROM tickets WHERE status IN ({act})", ACTIVE_STATUSES):
+            sla = self._sla(t["priority"])
+            clock = clock_for(self.cfg, t["priority"])
+            created = parse(t["created_at"])
+            pause = float(t["paused_seconds"])
+            if t["paused_since"]:
+                pause += clock.between(parse(t["paused_since"]), ts)
+            resp_due = clock.add(created, float(sla["response_hours"]) * 3600 + pause)
+            res_due = clock.add(created, float(sla["resolve_hours"]) * 3600 + pause)
+            resp_b = t["response_breached"]
+            if not t["first_response_at"]:
+                resp_b = 0 if resp_due > ts else resp_b
+            res_b = 0 if res_due > ts else t["resolve_breached"]
+            self.db.run("UPDATE tickets SET response_due=?, resolve_due=?, response_breached=?, resolve_breached=?"
+                        " WHERE id=?", (iso(resp_due), iso(res_due), resp_b, res_b, t["id"]))
+            n += 1
+        return n
+
     # ---- merge / delete (task 29) ----------------------------------------------------------
 
     def merge(self, source_id: int, target_id: int, actor) -> tuple[bool, str]:
@@ -500,17 +552,30 @@ class TicketService:
         log.warning("ticket %s deleted by %s", t["number"], actor["email"] or actor["id"])
         return True
 
-    def add_attachment(self, ticket_id: int, filename: str, data: bytes, content_type: str | None = None,
-                       comment_id: int | None = None) -> int | None:
-        if not data or len(data) > MAX_ATTACHMENT:
-            return None
+    def attach(self, ticket_id: int, filename: str, data: bytes, content_type: str | None = None,
+               comment_id: int | None = None) -> tuple[int | None, str]:
+        """Store a file after the checks of task 24. Returns (attachment id, '') or (None, Bulgarian reason)."""
         safe = Path(filename or "file").name[:120] or "file"
+        err = self.policy.check(safe, data)
+        if err:
+            log.info("attachment %r on ticket %s refused: %s", safe, ticket_id, err)
+            return None, err
         stored = f"{ticket_id}_{secrets.token_hex(8)}{Path(safe).suffix[:10]}"
-        (self.cfg.upload_dir / stored).write_bytes(data)
+        path = self.cfg.upload_dir / stored
+        path.write_bytes(data)
+        err = self.policy.scan(path)
+        if err:
+            path.unlink(missing_ok=True)
+            return None, err
         ctype = content_type or mimetypes.guess_type(safe)[0] or "application/octet-stream"
-        return self.db.run(
+        aid = self.db.run(
             "INSERT INTO attachments (ticket_id, comment_id, filename, stored_name, content_type, size, created_at)"
             " VALUES (?,?,?,?,?,?,?)", (ticket_id, comment_id, safe, stored, ctype, len(data), iso(now())))
+        return aid, ""
+
+    def add_attachment(self, ticket_id: int, filename: str, data: bytes, content_type: str | None = None,
+                       comment_id: int | None = None) -> int | None:
+        return self.attach(ticket_id, filename, data, content_type, comment_id)[0]
 
     # ---- periodic --------------------------------------------------------------------------
 

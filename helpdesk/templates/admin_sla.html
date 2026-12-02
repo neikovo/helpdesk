@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}SLA - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<h1>{{ _("Настройки") }}</h1>
+{% include "_admin_tabs.html" %}
+<div class="panel">
+  <h2>{{ _("SLA срокове по приоритет") }}</h2>
+  <p class="small muted">{{ _("Време за реакция (първи отговор от ИТ) и за решаване, в часове. Дробни стойности са позволени, напр. 0.5 = 30 минути. Дали се броят 24/7 или само в работно време се избира в „Поща и известия“ → „Работно време за SLA“.") }}</p>
+  <form method="post" action="/admin/sla">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <table>
+      <thead><tr><th>{{ _("Приоритет") }}</th><th>{{ _("Име (български)") }}</th><th>{{ _("Име (английски)") }}</th>
+        <th>{{ _("Реакция до (ч)") }}</th><th>{{ _("Решаване до (ч)") }}</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          <td><span class="pr pr-{{ r.p }}">{{ r.p }}</span></td>
+          <td><input type="text" name="name_{{ r.p }}" value="{{ r.name }}" maxlength="40"></td>
+          <td><input type="text" name="name_en_{{ r.p }}" value="{{ r.name_en }}" maxlength="40"></td>
+          <td><input type="text" name="resp_{{ r.p }}" value="{{ r.response_hours }}" inputmode="decimal" style="width:100px"></td>
+          <td><input type="text" name="res_{{ r.p }}" value="{{ r.resolve_hours }}" inputmode="decimal" style="width:100px"></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <label style="font-weight:400"><input type="checkbox" name="recompute" value="1"> {{ _("преизчисли сроковете и на активните заявки ({n})").format(n=active) }}</label>
+    <p class="small muted" style="margin:4px 0 0">{{ _("Без отметката новите срокове важат за новите заявки и при смяна на приоритет.") }}</p>
+    <p><button class="btn">{{ _("Запази") }}</button></p>
+  </form>
+</div>
+{% endblock %}

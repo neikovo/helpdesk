@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ a.title }} - {{ _("База знания") }}{% endblock %}
+{% block content %}
+<div class="small muted"><a href="/kb">← {{ _("База знания") }}</a></div>
+<h1>{{ a.title }}</h1>
+<div class="small muted" style="margin:-8px 0 14px">{{ cat(a.category) if a.category else '' }}{{ ' · ' if a.category }}{{ _("обновена") }} {{ fmt_dt(a.updated_at, False) }}
+  {% if not a.public %} · <span class="badge st-waiting">{{ _("само за ИТ") }}</span>{% endif %}</div>
+<div class="panel"><div class="body">{{ a.body }}</div></div>
+<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+  {% if not is_staff(user) %}<span class="muted">{{ _("Не помогна?") }}</span> <a class="btn" href="/tickets/new">{{ _("Подай заявка") }}</a>{% endif %}
+  {% if is_staff(user) %}
+    <a class="btn sec" href="/kb/{{ a.id }}/edit">{{ _("Редактирай") }}</a>
+    <form method="post" action="/kb/{{ a.id }}/delete" onsubmit="return confirm('{{ _('Да изтрия ли статията?') }}')" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sec" style="color:var(--bad)">{{ _("Изтрий") }}</button></form>
+  {% endif %}
+</div>
+{% endblock %}

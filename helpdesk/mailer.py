@@ -80,6 +80,22 @@ class Mailer:
                 pass
         return sent
 
+    def prune(self) -> int:
+        """Task 38: drop old outbox entries. Sent/stored after keep_sent_days, failed after keep_failed_days;
+        pending ones are never touched. Tickets and their comments are not affected."""
+        from datetime import timedelta
+        o = self.cfg["outbox"]
+        sent_days = max(1, int(o.get("keep_sent_days", 90)))
+        failed_days = max(sent_days, int(o.get("keep_failed_days", 365)))
+        with self.db.tx() as c:
+            n = c.execute("DELETE FROM outbox WHERE status IN ('sent','stored') AND created_at < ?",
+                          (iso(now() - timedelta(days=sent_days)),)).rowcount
+            n += c.execute("DELETE FROM outbox WHERE status='failed' AND created_at < ?",
+                           (iso(now() - timedelta(days=failed_days)),)).rowcount
+        if n:
+            log.info("outbox: %s old mails removed", n)
+        return n
+
     # ---- SMTP connection -------------------------------------------------------------------
 
     def security(self) -> str:
@@ -212,8 +228,19 @@ class Mailer:
                 + NL.join("  - " + ln for ln in lines))
         if resolved:
             body += NL + NL + _("Ако проблемът не е решен, отговорете на това писмо и заявката ще бъде отворена отново.")
+            if not t.get("rating"):  # task 14: one-click rating links, no sign-in needed
+                from .rating import rate_url
+                body += NL + NL + _("Как оценявате обслужването? Изберете оценка (5 = отлично):") + NL + NL.join(
+                    f"  {'★' * n}{'☆' * (5 - n)}  {rate_url(self.cfg, t['id'], n)}" for n in range(5, 0, -1))
         body += NL + NL + self._link(t["id"]) + self._footer(_)
         self.queue(requester["email"], subject, body, t["id"])
+
+    def low_rating(self, t, to_addr: str, score: int, comment: str) -> None:
+        _ = gettext(self.lang_for(to_addr))
+        body = (_("Потребителят даде ниска оценка ({score} от 5) на заявка {n}: {s}").format(
+            score=score, n=t["number"], s=t["subject"]) + (NL + NL + comment if comment else "") + NL + NL
+            + self._link(t["id"]))
+        self.queue(to_addr, f"[{t['number']}] " + _("Ниска оценка: {score}/5").format(score=score), body, t["id"])
 
     def status_changed(self, t, requester, new_status: str) -> None:
         _ = gettext(self.lang_for(requester["email"]))

@@ -107,5 +107,40 @@
   </form>
 </div>
 
+<div class="panel" id="files">
+  <h2>{{ _("Прикачени файлове") }}</h2>
+  <form method="post" action="/admin/settings/attachments">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ _("Разрешени типове (разширения, разделени със запетая)") }}</label>
+    <textarea name="allowed" rows="3">{{ att_allowed }}</textarea>
+    <p class="small muted" style="margin:4px 0 0">{{ _("Програми и скриптове (exe, bat, ps1, js, msi, lnk, html, svg, макро-документи и др.) никога не се приемат, дори да са в списъка. Файл, който всъщност е програма, също се отхвърля.") }}</p>
+    <div class="grid2">
+      <div><label>{{ _("Максимален размер (MB)") }}</label><input type="text" name="max_mb" value="{{ att.max_mb }}" inputmode="decimal"></div>
+      <div><label>{{ _("Антивирусна проверка") }}</label>
+        <select name="antivirus">
+          <option value="auto" {{ 'selected' if att.antivirus == 'auto' }}>{{ _("Windows Defender, ако е наличен") }}</option>
+          <option value="required" {{ 'selected' if att.antivirus == 'required' }}>{{ _("задължителна (без проверка - не се приема)") }}</option>
+          <option value="off" {{ 'selected' if att.antivirus == 'off' }}>{{ _("изключена") }}</option>
+        </select></div>
+    </div>
+    <p class="small {{ 'muted' if defender else '' }}" style="{{ '' if defender else 'color:var(--warn)' }}">{{ _("Windows Defender на този сървър: наличен") if defender else _("Windows Defender на този сървър: не е намерен") }}</p>
+    <p><button class="btn">{{ _("Запази") }}</button></p>
+  </form>
+</div>
+
+<div class="panel" id="outbox">
+  <h2>{{ _("Изчистване на изходящата поща") }}</h2>
+  <p class="small muted">{{ _("Колко дълго писмата остават в Поща. Изтриват се само копията там - заявките и коментарите остават.") }}</p>
+  <form method="post" action="/admin/settings/outbox">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="grid2">
+      <div><label>{{ _("Изпратени писма (дни)") }}</label><input type="text" name="keep_sent_days" value="{{ outbox.keep_sent_days }}" inputmode="numeric"></div>
+      <div><label>{{ _("Писма с грешка (дни)") }}</label><input type="text" name="keep_failed_days" value="{{ outbox.keep_failed_days }}" inputmode="numeric"></div>
+    </div>
+    <p class="small muted">{{ _("Проверява се автоматично на всеки час. Чакащите писма никога не се трият.") }}</p>
+    <p><button class="btn">{{ _("Запази и изчисти сега") }}</button></p>
+  </form>
+</div>
+
 </div>
 {% endblock %}

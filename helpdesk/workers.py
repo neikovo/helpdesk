@@ -42,6 +42,7 @@ class Workers:
                 last_imap = t
             if t - last_close >= 3600:
                 self._safe("autoclose", self.s.tickets.auto_close)
+                self._safe("outbox-prune", self.s.mailer.prune)
                 last_close = t
             self._safe("backup", self.s.backup.maybe_run_scheduled)
             self._stop.wait(15)

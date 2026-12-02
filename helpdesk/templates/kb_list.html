@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ _("База знания") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+  <h1>{{ _("База знания") }}</h1>
+  {% if is_staff(user) %}<div style="display:flex;gap:8px"><a class="btn sec" href="/kb/replies">{{ _("Готови отговори") }}</a><a class="btn" href="/kb/new">+ {{ _("Нова статия") }}</a></div>{% endif %}
+</div>
+<p class="muted small" style="margin-top:-8px">{{ _("Отговори на често срещани проблеми. Преди да подадете заявка, потърсете тук.") }}</p>
+<form class="filters" method="get">
+  <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Търсене: напр. принтер, VPN, парола') }}" style="min-width:280px" autofocus>
+  <select name="category" onchange="this.form.submit()"><option value="">{{ _("Всички категории") }}</option>
+    {% for c in cfg.categories %}<option value="{{ c }}" {{ 'selected' if category == c }}>{{ cat(c) }}</option>{% endfor %}</select>
+  <button class="btn sec">{{ _("Търси") }}</button>
+</form>
+<div class="panel" style="padding:0">
+{% for a in articles %}
+  <div style="padding:12px 16px;border-bottom:1px solid var(--line)">
+    <a href="/kb/{{ a.id }}"><b>{{ a.title }}</b></a>
+    {% if not a.public %} <span class="badge st-waiting">{{ _("само за ИТ") }}</span>{% endif %}
+    <div class="small muted">{{ cat(a.category) if a.category else '' }}{{ ' · ' if a.category }}{{ _("{n} прегледа").format(n=a.views) }} · {{ fmt_dt(a.updated_at, False) }}</div>
+    <div class="small" style="margin-top:4px;color:#444">{{ a.body[:220] }}{{ '…' if a.body|length > 220 }}</div>
+  </div>
+{% else %}
+  <div class="empty">{{ _("Няма намерени статии.") }}{% if not is_staff(user) %} <a href="/tickets/new">{{ _("Подайте заявка") }}</a>{% endif %}</div>
+{% endfor %}
+</div>
+{% endblock %}

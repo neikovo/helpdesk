@@ -13,6 +13,7 @@ from email.utils import parseaddr
 from .auth import AuthService
 from .config import Config
 from .db import Database, iso, now
+from .i18n import gettext, norm_lang
 from .tickets import TicketService
 
 log = logging.getLogger("helpdesk.imap")
@@ -103,6 +104,20 @@ class MailIntake:
         self.auth = auth
         self.tickets = tickets
 
+    def _attach_all(self, ticket_id: int, files, comment_id: int | None = None) -> None:
+        """Attach mail files; refused ones (task 24) are listed in an internal note so IT knows they existed."""
+        refused = []
+        for fname, data, ctype in files:
+            _id, err = self.tickets.attach(ticket_id, fname, data, ctype, comment_id)
+            if err:
+                refused.append(f"{fname}: {err}")
+        if refused:
+            system = {"id": None, "role": "admin", "name": "", "email": None}
+            lang_ = gettext(norm_lang(self.cfg["server"].get("default_language")))
+            self.tickets.add_comment(ticket_id, system, lang_("Не са приети файлове от имейла: {list}").format(
+                list="; ".join(f"{n.split(': ', 1)[0]}: {lang_(n.split(': ', 1)[1])}" for n in refused)),
+                internal=True, source="email", notify=False)
+
     def handle_message(self, raw: bytes) -> str:
         """Process one RFC822 message. Returns what happened (for logs/tests)."""
         msg = email.message_from_bytes(raw, policy=email.policy.default)
@@ -127,8 +142,7 @@ class MailIntake:
                 allowed_ids.add(t["requester_id"])
             if t and t["status"] != "closed" and (user["id"] in allowed_ids or user["role"] != "requester"):
                 cid = self.tickets.add_comment(t["id"], user, strip_quoted(body), source="email")
-                for fname, data, ctype in files:
-                    self.tickets.add_attachment(t["id"], fname, data, ctype, comment_id=cid)
+                self._attach_all(t["id"], files, cid)
                 result = f"comment:{t['id']}"
             else:
                 desc = body
@@ -136,8 +150,7 @@ class MailIntake:
                     desc = f"(Продължение на {t['number']})\n\n{body}"
                 nt = self.tickets.create(requester_id=user["id"], subject=clean_subject(subject),
                                          description=desc, source="email")
-                for fname, data, ctype in files:
-                    self.tickets.add_attachment(nt["id"], fname, data, ctype)
+                self._attach_all(nt["id"], files)
                 result = f"ticket:{nt['id']}"
         if msg_id:
             self.db.run("INSERT OR IGNORE INTO processed_mail (message_id, created_at) VALUES (?,?)",

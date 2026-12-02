@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ a.title or _("Нова статия") }} - {{ _("База знания") }}{% endblock %}
+{% block content %}
+<div class="small muted"><a href="/kb">← {{ _("База знания") }}</a></div>
+<h1>{{ _("Редакция на статия") if a.id else _("Нова статия") }}</h1>
+<form method="post" action="/kb/save" class="panel">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="id" value="{{ a.id or '' }}">
+  <label>{{ _("Заглавие") }} *</label>
+  <input type="text" name="title" value="{{ a.title }}" required maxlength="200" placeholder="{{ _('напр. Как да се свържа с VPN от вкъщи') }}">
+  <label>{{ _("Текст") }} *</label>
+  <textarea name="body" rows="16" required placeholder="{{ _('Стъпка по стъпка: 1. ... 2. ...') }}">{{ a.body }}</textarea>
+  <div class="grid2">
+    <div><label>{{ _("Категория") }}</label>
+      <select name="category"><option value="">—</option>{% for c in cfg.categories %}<option value="{{ c }}" {{ 'selected' if c == a.category }}>{{ cat(c) }}</option>{% endfor %}</select></div>
+    <div><label>&nbsp;</label><label style="font-weight:400;margin-top:8px"><input type="checkbox" name="public" value="1" {{ 'checked' if a.public }}> {{ _("видима за всички потребители (иначе само за ИТ)") }}</label></div>
+  </div>
+  <p><button class="btn">{{ _("Запази") }}</button></p>
+</form>
+{% endblock %}

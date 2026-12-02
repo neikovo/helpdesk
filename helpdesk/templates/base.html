@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{{ _("ИТ Helpdesk") }}{% endblock %}</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v={{ static_v }}">
 </head>
 <body>
 {% macro lang_switch(cls='') %}
@@ -24,14 +24,16 @@
       <a href="/dashboard" class="{{ 'on' if p == '/dashboard' }}">{{ _("Табло") }}</a>
       <a href="/admin/devices" class="{{ 'on' if p == '/admin/devices' }}">{{ _("Компютри") }}</a>
       <a href="/systems" class="{{ 'on' if p.startswith('/systems') }}">{{ _("Системи") }}</a>
+      <a href="/kb" class="{{ 'on' if p.startswith('/kb') }}">{{ _("База знания") }}</a>
       {% if user.role == 'admin' %}
       <a href="/admin/users" class="{{ 'on' if p == '/admin/users' }}">{{ _("Потребители") }}</a>
       <a href="/admin/outbox" class="{{ 'on' if p == '/admin/outbox' }}">{{ _("Поща") }}</a>
-      <a href="/admin/settings" class="{{ 'on' if p in ('/admin/settings', '/admin/categories', '/admin/backup', '/admin/audit') }}">{{ _("Настройки") }}</a>
+      <a href="/admin/settings" class="{{ 'on' if p in ('/admin/settings', '/admin/categories', '/admin/sla', '/admin/backup', '/admin/audit') }}">{{ _("Настройки") }}</a>
       {% endif %}
     {% else %}
       <a href="/tickets" class="{{ 'on' if p == '/tickets' }}">{{ _("Моите заявки") }}</a>
       <a href="/tickets/new" class="{{ 'on' if p == '/tickets/new' }}">{{ _("Нова заявка") }}</a>
+      <a href="/kb" class="{{ 'on' if p.startswith('/kb') }}">{{ _("База знания") }}</a>
     {% endif %}
   </nav>
   <div class="who">

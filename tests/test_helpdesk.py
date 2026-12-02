@@ -16,6 +16,7 @@ def app(tmp_path):
         "server": {"data_dir": str(tmp_path / "data")},
         "agent": {"enrollment_key": "k"},
         "auth": {"self_register_domains": ["firma.bg"]},
+        "attachments": {"antivirus": "off"},  # Defender is tested separately (slow)
     })
     a = create_app(cfg, start_workers=False)
     s = a.state.services

@@ -71,6 +71,15 @@ DEFAULTS: dict = {
     "notify": {                 # task 27: who gets a mail about a new ticket
         "new_ticket_staff": "all",  # all | high (P1/P2) | none
     },
+    "attachments": {            # task 24
+        "allowed": [],          # empty = built-in list of documents/images/archives
+        "max_mb": 15,
+        "antivirus": "auto",    # auto (Defender if present) | required | off
+    },
+    "outbox": {                 # task 38: how long sent mails stay in Admin -> Mail
+        "keep_sent_days": 90,
+        "keep_failed_days": 365,
+    },
     "backup": {
         "enabled": False,       # scheduled backup
         "folder": "",           # empty = data/backups

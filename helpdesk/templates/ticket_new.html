@@ -7,7 +7,29 @@
 <div class="row">
   <div class="grow panel">
     <label>{{ _("Кратко описание на проблема") }} *</label>
-    <input type="text" name="subject" required maxlength="200" placeholder="{{ _('напр. Не печата принтерът на 2-ри етаж') }}">
+    <input type="text" name="subject" required maxlength="200" placeholder="{{ _('напр. Не печата принтерът на 2-ри етаж') }}" id="subj" autocomplete="off">
+    <div id="kb-hint" class="flash" style="display:none;margin:8px 0 0">
+      <b>{{ _("Може би това ще помогне:") }}</b> <span id="kb-links"></span>
+    </div>
+    <script>
+      (function () {
+        const inp = document.getElementById("subj"), box = document.getElementById("kb-hint"), out = document.getElementById("kb-links");
+        let timer;
+        inp.addEventListener("input", () => {
+          clearTimeout(timer);
+          timer = setTimeout(async () => {
+            if (inp.value.trim().length < 3) { box.style.display = "none"; return; }
+            const r = await fetch("/kb/suggest?q=" + encodeURIComponent(inp.value));
+            const items = r.ok ? await r.json() : [];
+            out.replaceChildren(...items.flatMap((a, i) => {
+              const link = Object.assign(document.createElement("a"), {href: "/kb/" + a.id, target: "_blank", textContent: a.title});
+              return i ? [document.createTextNode(" · "), link] : [link];
+            }));
+            box.style.display = items.length ? "" : "none";
+          }, 350);
+        });
+      })();
+    </script>
     <label>{{ _("Подробности") }}</label>
     <textarea name="description" rows="8" placeholder="{{ _('Какво се случва, от кога, има ли съобщение за грешка, на кой компютър...') }}"></textarea>
     <div class="grid2">

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Оценка") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<div class="panel" style="max-width:560px;margin:40px auto">
+  <h1 style="margin-bottom:4px">{{ _("Оценка на обслужването") }}</h1>
+  <p class="muted">{{ t.number }} · {{ t.subject }}</p>
+  {% if not can_rate %}
+    <p>{{ _("Заявката още не е решена - ще можете да я оцените, когато ИТ я реши.") }}</p>
+  {% else %}
+    {% if saved or t.rating %}<p><b>{{ _("Благодарим! Вашата оценка: {n} от 5.").format(n=t.rating) }}</b> {{ _("Може да я промените:") }}</p>
+    {% else %}<p>{{ _("Как оценявате обслужването по тази заявка?") }}</p>{% endif %}
+    <div class="stars">
+      {% for n in range(1, 6) %}<a href="/rate/{{ token }}?score={{ n }}" class="{{ 'on' if t.rating and n <= t.rating }}" title="{{ n }}">★</a>{% endfor %}
+    </div>
+    <p class="small muted">{{ _("1 = много лошо, 5 = отлично") }}</p>
+    {% if t.rating %}
+    <form method="post" action="/rate/{{ token }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="score" value="{{ t.rating }}">
+      <label>{{ _("Коментар (по избор)") }}</label>
+      <textarea name="comment" rows="4" placeholder="{{ _('Какво беше добре, какво може да е по-добре?') }}">{{ t.rating_comment or '' }}</textarea>
+      <p><button class="btn">{{ _("Изпрати") }}</button></p>
+    </form>
+    {% endif %}
+  {% endif %}
+</div>
+{% endblock %}
