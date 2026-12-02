@@ -567,7 +567,9 @@ class TicketService:
         if err:
             path.unlink(missing_ok=True)
             return None, err
-        ctype = content_type or mimetypes.guess_type(safe)[0] or "application/octet-stream"
+        # The type always comes from the (checked) extension, never from the sender: a client-supplied
+        # "image/svg+xml; x" on a .png would otherwise be served inline as a script-running SVG.
+        ctype = mimetypes.guess_type(safe)[0] or "application/octet-stream"
         aid = self.db.run(
             "INSERT INTO attachments (ticket_id, comment_id, filename, stored_name, content_type, size, created_at)"
             " VALUES (?,?,?,?,?,?,?)", (ticket_id, comment_id, safe, stored, ctype, len(data), iso(now())))

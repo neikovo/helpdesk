@@ -58,6 +58,9 @@ DEFAULTS: dict = {
         "password": "",
         "folder": "INBOX",
         "poll_seconds": 60,
+        # IT staff replying by e-mail to someone else's ticket: false = internal note only (the From: line can
+        # be forged); true = public reply mailed to the requester - only if the mail server rejects forged senders
+        "trust_staff_mail": False,
     },
     "agent": {"enrollment_key": ""},
     "business_hours": {         # task 13: SLA counted in working time

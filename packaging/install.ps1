@@ -140,6 +140,15 @@ use_ssl = true
         Say "Запазени са config.toml и данните (порт $Port)."
     }
 
+    # ---- 3b. data\ only for SYSTEM and Administrators ------------------------------------------------
+    # Program Files is readable by every user; data\ holds the database, secret.key (signs the sign-in
+    # cookies), the certificate key and backups - nobody else on the server may read them.
+    $dataDir = Join-Path $TargetFull "data"
+    New-Item -ItemType Directory -Force $dataDir | Out-Null
+    & icacls.exe $dataDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /T /C /Q | Out-Null
+    if ($LASTEXITCODE) { Say "Внимание: правата на $dataDir не можаха да бъдат ограничени (icacls код $LASTEXITCODE)." "Yellow" }
+    $global:LASTEXITCODE = 0
+
     # ---- 4. HTTPS certificate -------------------------------------------------------------------
     if (-not (Test-Path (Join-Path $TargetFull "data\tls\helpdesk.crt"))) {
         Step "Сертификат за HTTPS"

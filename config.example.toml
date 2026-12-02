@@ -66,6 +66,9 @@ username = "helpdesk@corp.local"
 password = ""
 folder = "INBOX"
 poll_seconds = 60
+# Отговор по имейл от ИТ по чужда заявка: false = само вътрешна бележка (подателят на писмо може да се фалшифицира);
+# true = публичен отговор до потребителя - само ако пощенският сървър отхвърля писма с фалшив вътрешен подател.
+trust_staff_mail = false
 
 [agent]
 # Desktop agents enrol with this key and then use their own device token.

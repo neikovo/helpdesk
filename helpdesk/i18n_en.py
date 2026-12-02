@@ -751,4 +751,10 @@ EN: dict[str, str] = {
     "Кодът е валиден 10 минути. Ако не сте поискали код, игнорирайте това писмо.":
         "The code is valid for 10 minutes. If you did not ask for a code, ignore this mail.",
     "Код за вход в ИТ Helpdesk": "IT Helpdesk sign-in code",
+    # security review 2026-12
+    "Подателят е посочен от агента на компютъра и не е потвърден с парола. При съмнение (смяна на парола, достъп) се свържете с човека директно.":
+        "The requester was given by the desktop agent and is not confirmed with a password. If in doubt (password reset, access rights), contact the person directly.",
+    "Телефон за връзка": "Contact phone",
+    "Писмо от {addr} (подателят по имейл не е потвърден - не е изпратено на потребителя):":
+        "Mail from {addr} (the e-mail sender is not verified - not sent to the requester):",
 }

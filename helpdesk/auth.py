@@ -51,7 +51,12 @@ class AuthService:
         return self.get_user(uid)
 
     def set_password(self, user_id: int, password: str) -> None:
-        self.db.run("UPDATE users SET password_hash=? WHERE id=?", (hash_password(password), user_id))
+        self.db.run("UPDATE users SET password_hash=?, session_ver=session_ver+1 WHERE id=?",
+                    (hash_password(password), user_id))
+
+    def end_sessions(self, user_id: int) -> None:
+        """Sign the user out everywhere: every session cookie issued so far stops working."""
+        self.db.run("UPDATE users SET session_ver=session_ver+1 WHERE id=?", (user_id,))
 
     def touch_login(self, user_id: int) -> None:
         self.db.run("UPDATE users SET last_login_at=? WHERE id=?", (iso(now()), user_id))
@@ -116,26 +121,43 @@ class AuthService:
             v = entry[attr].value if attr in entry else None
             return str(v) if v else ""
 
-        groups = [g.lower() for g in (entry["memberOf"].values if "memberOf" in entry else [])]
-        role = None
-        if c["admin_group_dn"] and c["admin_group_dn"].lower() in groups:
-            role = "admin"
-        elif c["agent_group_dn"] and c["agent_group_dn"].lower() in groups:
-            role = "agent"
+        role = self.role_from_groups(entry["memberOf"].values if "memberOf" in entry else [])
         return self.upsert_directory_user(
             username=val("sAMAccountName") or sam, name=val("displayName") or sam,
             email=val("mail") or None, department=val("department"), phone=val("telephoneNumber"),
             role=role,
         )
 
+    def role_from_groups(self, member_of) -> str | None:
+        """When IT/admin groups are configured they decide the role at every sign-in: taken out of the
+        group = back to an ordinary user. Without groups (None) the role stays as set on the Users page."""
+        c = self.cfg["ldap"]
+        groups = {str(g).lower() for g in member_of or []}
+        if not (c["admin_group_dn"] or c["agent_group_dn"]):
+            return None
+        if c["admin_group_dn"] and c["admin_group_dn"].lower() in groups:
+            return "admin"
+        if c["agent_group_dn"] and c["agent_group_dn"].lower() in groups:
+            return "agent"
+        return "requester"
+
     def upsert_directory_user(self, *, username, name, email, department="", phone="", role=None):
         u = self.find_by_username(username) or (self.find_by_email(email) if email else None)
+        if u and u["source"] == "local" and u["password_hash"]:
+            # A local account with a password (e.g. the break-glass administrator) is never taken over
+            # by a directory sign-in that happens to match its name or e-mail.
+            log.warning("AD sign-in %s matches local account #%s - refused", username, u["id"])
+            return None
         if u:
-            self.db.run(
-                "UPDATE users SET username=?, name=?, email=COALESCE(?, email), department=?, phone=?,"
-                " role=?, source='ldap' WHERE id=?",
-                (username, name, email.lower() if email else None, department, phone, role or u["role"], u["id"]),
-            )
+            new_role = role or u["role"]
+            with self.db.tx() as c:
+                c.execute(
+                    "UPDATE users SET username=?, name=?, email=COALESCE(?, email), department=?, phone=?,"
+                    " role=?, source='ldap' WHERE id=?",
+                    (username, name, email.lower() if email else None, department, phone, new_role, u["id"]))
+                if new_role != u["role"]:
+                    c.execute("UPDATE users SET session_ver=session_ver+1 WHERE id=?", (u["id"],))
+                    log.warning("role of %s changed by AD groups: %s -> %s", username, u["role"], new_role)
             return self.get_user(u["id"])
         uid = self.create_user(name=name, email=email, username=username, role=role or "requester",
                                source="ldap", department=department, phone=phone)

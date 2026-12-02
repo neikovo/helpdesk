@@ -186,6 +186,7 @@
       {% if requester.department %}<dt>{{ _("Отдел") }}</dt><dd>{{ requester.department }}</dd>{% endif %}
       {% if requester.username %}<dt>{{ _("Акаунт") }}</dt><dd>{{ requester.username }}</dd>{% endif %}
     </dl>
+    {% if t.source == 'agent' and is_staff(user) %}<p class="small muted">⚠ {{ _("Подателят е посочен от агента на компютъра и не е потвърден с парола. При съмнение (смяна на парола, достъп) се свържете с човека директно.") }}</p>{% endif %}
     {% endif %}
     {% if assignee %}<p class="small muted" style="margin-bottom:0">{{ _("Отговорник") }}: <b>{{ assignee.name }}</b></p>{% endif %}
   </div>

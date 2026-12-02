@@ -140,7 +140,17 @@ class MailIntake:
             if t and t["merged_into"]:  # replies to a merged duplicate go to the ticket it was merged into
                 t = self.tickets.get(t["merged_into"]) or t
                 allowed_ids.add(t["requester_id"])
-            if t and t["status"] != "closed" and (user["id"] in allowed_ids or user["role"] != "requester"):
+            staff_reply = t and user["id"] not in allowed_ids and user["role"] != "requester"
+            if t and t["status"] != "closed" and staff_reply and not self.cfg["imap"].get("trust_staff_mail"):
+                # The From: line can be forged from outside. A forged "IT" reply would go to the requester as an
+                # official helpdesk mail (phishing), so by default it only becomes an internal note for IT.
+                lang_ = gettext(norm_lang(self.cfg["server"].get("default_language")))
+                note = lang_("Писмо от {addr} (подателят по имейл не е потвърден - не е изпратено на потребителя):"
+                             ).format(addr=addr) + "\n\n" + strip_quoted(body)
+                cid = self.tickets.add_comment(t["id"], user, note, internal=True, source="email", notify=False)
+                self._attach_all(t["id"], files, cid)
+                result = f"note:{t['id']}"
+            elif t and t["status"] != "closed" and (user["id"] in allowed_ids or staff_reply):
                 cid = self.tickets.add_comment(t["id"], user, strip_quoted(body), source="email")
                 self._attach_all(t["id"], files, cid)
                 result = f"comment:{t['id']}"

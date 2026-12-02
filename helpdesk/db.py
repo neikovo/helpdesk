@@ -276,6 +276,9 @@ class Database:
             if "level" not in cols:
                 # task 39: seniority of IT staff (1 = first line ... 3 = lead); admins rank above all
                 c.execute("ALTER TABLE users ADD COLUMN level INTEGER NOT NULL DEFAULT 1")
+            if "session_ver" not in cols:
+                # grows on sign-out, password or role change: every older session cookie stops working
+                c.execute("ALTER TABLE users ADD COLUMN session_ver INTEGER NOT NULL DEFAULT 0")
             tcols = {r["name"] for r in c.execute("PRAGMA table_info(tickets)")}
             if "agent_token_hash" not in tcols:
                 # Secret of the Windows profile that submitted the ticket through the agent (task 23).

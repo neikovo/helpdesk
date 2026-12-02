@@ -36,6 +36,7 @@ from .rating import read_token as read_rate_token
 from .settings import Settings
 from .sla_calendar import clock_for
 from .tickets import SOURCES, STATUS_LABELS, STATUSES, TicketService, is_staff
+from .webguard import MB, WebGuard
 from .workers import Workers
 
 log = logging.getLogger("helpdesk.web")
@@ -49,6 +50,8 @@ EVENT_LABELS = {"created": N_("създаде заявката"), "status": N_("
                 "merged_from": N_("обедини в тази заявка"), "rated": N_("оцени обслужването")}
 LEVELS = {1: N_("Ниво 1 (младши)"), 2: N_("Ниво 2 (старши)"), 3: N_("Ниво 3 (ръководител)")}
 MON_STATUS = {"up": N_("Работи"), "down": N_("Недостъпна"), "unknown": N_("Без данни")}
+INLINE_IMAGES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif",
+                 "webp": "image/webp", "bmp": "image/bmp"}
 USER_SOURCES = {"local": N_("локален"), "ldap": N_("AD"), "email": N_("имейл"), "agent": N_("агент")}
 
 
@@ -91,8 +94,28 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
 
     app = FastAPI(title="ИТ Helpdesk", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.services = s
+
+    def body_limit(scope) -> int:
+        """Largest request body accepted: 1 MB for anyone not signed in, room for attachments for users and
+        enrolled agents, and no practical limit only for an administrator uploading a backup."""
+        sess = scope.get("session") or {}
+        u = s.auth.get_user(sess["uid"]) if sess.get("uid") else None
+        if u and sess.get("sv") != u["session_ver"]:
+            u = None
+        files = int(float(cfg["attachments"].get("max_mb", 15)) * MB) * 10 + 5 * MB
+        if u:
+            return 64 * 1024 * MB if scope["path"] == "/admin/backup/upload" and u["role"] == "admin" else files
+        if scope["path"].startswith("/api/agent/"):
+            auth = dict(scope.get("headers") or []).get(b"authorization", b"").decode("latin-1")
+            if auth.lower().startswith("bearer ") and s.db.one(
+                    "SELECT 1 FROM devices WHERE token_hash=?", (token_hash(auth[7:].strip()),)):
+                return files
+        return MB
+
+    app.add_middleware(WebGuard, limit_for=body_limit)  # inside the session middleware (sees the session)
     app.add_middleware(SessionMiddleware, secret_key=cfg.secret_key, session_cookie="helpdesk_session",
-                       same_site="lax", max_age=14 * 24 * 3600,
+                       # renewed with every page: signed out after 12 hours without activity
+                       same_site="lax", max_age=12 * 3600,
                        https_only=cfg["server"]["base_url"].startswith("https"))
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
@@ -283,8 +306,12 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     def current_user(request: Request):
         uid = request.session.get("uid")
         u = s.auth.get_user(uid) if uid else None
-        if not u:
+        # a cookie from before a sign-out, password change or role change is no longer accepted
+        if u and request.session.get("sv") != u["session_ver"]:
+            u = None
+        if not u and uid:
             request.session.pop("uid", None)
+            request.session.pop("sv", None)
         return u
 
     def require_user(request: Request):
@@ -316,6 +343,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         lang = request.session.get("lang")
         request.session.clear()
         request.session["uid"] = user["id"]
+        request.session["sv"] = user["session_ver"]
         if lang and not user["lang"]:
             s.db.run("UPDATE users SET lang=? WHERE id=?", (lang, user["id"]))
         s.auth.touch_login(user["id"])
@@ -392,6 +420,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     @app.post("/logout")
     def logout(request: Request, csrf_t: str = Form(None, alias="csrf")):
         csrf(request, csrf_t)
+        u = current_user(request)
+        if u:
+            s.auth.end_sessions(u["id"])  # also a copied/stolen cookie stops working (on every device)
         request.session.clear()
         return RedirectResponse("/login", 303)
 
@@ -643,9 +674,14 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         if not s.tickets.can_view(u, t):
             raise HTTPException(404)
         path = s.cfg.upload_dir / a["stored_name"]
-        inline = a["content_type"].startswith("image/") and a["content_type"] != "image/svg+xml"
-        return FileResponse(path, media_type=a["content_type"] if inline else "application/octet-stream",
+        # Shown in the browser only for plain raster pictures, judged by the extension (older rows may
+        # carry a type the uploader chose). Everything else is a download. The file never runs scripts.
+        ext = Path(a["filename"]).suffix.lower().lstrip(".")
+        inline = ext in INLINE_IMAGES
+        resp = FileResponse(path, media_type=INLINE_IMAGES[ext] if inline else "application/octet-stream",
                             filename=a["filename"], content_disposition_type="inline" if inline else "attachment")
+        resp.headers["Content-Security-Policy"] = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
+        return resp
 
     # ---- dashboard & admin -----------------------------------------------------------------
 
@@ -739,19 +775,22 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         if user_id == me["id"] and (role != "admin" or not active):
             flash(request, "Не можете да махнете собствените си администраторски права.", "error")
             return RedirectResponse("/admin/users", 303)
+        before = s.db.one("SELECT * FROM users WHERE id=?", (user_id,))  # read before changing (audit diff)
         if role in ROLE_LABELS:
             s.db.run("UPDATE users SET role=?, active=? WHERE id=?", (role, 1 if active else 0, user_id))
-        before = s.db.one("SELECT * FROM users WHERE id=?", (user_id,))
         if level.isdigit() and int(level) in LEVELS:
             s.db.run("UPDATE users SET level=? WHERE id=?", (int(level), user_id))
         after = s.db.one("SELECT * FROM users WHERE id=?", (user_id,))
         if before and after:
             diff = [f"{k}: {before[k]} → {after[k]}" for k in ("role", "active", "level") if before[k] != after[k]]
             if diff:
+                s.auth.end_sessions(user_id)  # new rights apply at the next sign-in, old cookies stop
                 audit(request, me, "user_update", target=f"{after['name']} <{after['email'] or after['username']}>",
                       details="; ".join(diff))
         if password:
             s.auth.set_password(user_id, password)
+            if user_id == me["id"]:  # keep this browser signed in; all other sessions end
+                request.session["sv"] = s.auth.get_user(me["id"])["session_ver"]
             audit(request, me, "user_password", target=f"{after['name'] if after else user_id}")
         flash(request, "Записано.")
         return RedirectResponse("/admin/users", 303)
@@ -1404,14 +1443,18 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         sam = username.split("\\")[-1].strip()
         if not sam:
             raise HTTPException(400, "username required")
+        # Everything here is what the PC says - anyone with the enrolment key (it is on every PC) can send
+        # any name. So the agent never changes an existing account: no linking by e-mail, no new username,
+        # no e-mail that already belongs to someone. It only finds a user by Windows name or makes a new one.
         u = s.auth.find_by_username(sam)
-        if not u and email:
-            u = s.auth.find_by_email(email)
-            if u and not u["username"]:
-                s.db.run("UPDATE users SET username=? WHERE id=?", (sam, u["id"]))
         if not u:
-            uid = s.auth.create_user(name=display.strip() or sam, username=sam, email=email or None, source="agent")
+            if email and ("@" not in email or s.auth.find_by_email(email)):
+                email = ""
+            uid = s.auth.create_user(name=display.strip()[:100] or sam, username=sam[:100], email=email or None,
+                                     source="agent")
             u = s.auth.get_user(uid)
+        if not u:
+            raise HTTPException(403, "account disabled")
         return u
 
     @app.post("/api/agent/enroll")
@@ -1455,10 +1498,13 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             info_d = {}
         update_device(d["id"], info_d, request.client.host if request.client else "")
         u = agent_user(username, display_name, email.strip().lower())
-        if lang in LANGS and not u["lang"]:
-            s.db.run("UPDATE users SET lang=? WHERE id=?", (lang, u["id"]))
-        if phone.strip() and not u["phone"]:
-            s.db.run("UPDATE users SET phone=? WHERE id=?", (phone.strip(), u["id"]))
+        if u["source"] == "agent":  # only accounts the agent itself created take details from it
+            if lang in LANGS and not u["lang"]:
+                s.db.run("UPDATE users SET lang=? WHERE id=?", (lang, u["id"]))
+            if phone.strip() and not u["phone"]:
+                s.db.run("UPDATE users SET phone=? WHERE id=?", (phone.strip()[:50], u["id"]))
+        if phone.strip():
+            description = (description or "").rstrip() + f"\n\n{T(request)('Телефон за връзка')}: {phone.strip()[:50]}"
         t = s.tickets.create(requester_id=u["id"], subject=subject, description=description, category=category,
                              priority="P2" if priority == "P1" else priority, source="agent",
                              device_id=d["id"], device_snapshot=info_d)
