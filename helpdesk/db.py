@@ -397,6 +397,47 @@ CREATE TABLE IF NOT EXISTS employee_records (    -- task 50: licences, accounts,
 );
 CREATE INDEX IF NOT EXISTS ix_records_employee ON employee_records(employee_id);
 
+CREATE TABLE IF NOT EXISTS reviews (             -- task 51: access review campaign
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,                          -- e.g. "Q1 2027"
+    status TEXT NOT NULL DEFAULT 'open',         -- open | closed
+    due_date TEXT NOT NULL,
+    created_by TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    closed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS review_managers (     -- task 51: one reviewer per campaign (NULL manager = IT)
+    id INTEGER PRIMARY KEY,
+    review_id INTEGER NOT NULL REFERENCES reviews(id),
+    manager_id INTEGER REFERENCES employees(id),
+    token_hash TEXT,
+    token_expires TEXT,
+    sent_at TEXT,
+    reminded_at TEXT,
+    submitted_at TEXT,
+    submitted_by TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS review_lines (        -- task 51: one access to confirm or remove
+    id INTEGER PRIMARY KEY,
+    review_id INTEGER NOT NULL REFERENCES reviews(id),
+    rm_id INTEGER NOT NULL REFERENCES review_managers(id),
+    employee_id INTEGER NOT NULL REFERENCES employees(id),
+    kind TEXT NOT NULL,                          -- member | folder | group | record
+    ref TEXT NOT NULL DEFAULT '',                -- folder / group name, record id
+    label TEXT NOT NULL DEFAULT '',
+    privileged INTEGER NOT NULL DEFAULT 0,       -- needs a second confirmation by an administrator
+    decision TEXT NOT NULL DEFAULT '',           -- '' | keep | remove (member: keep | not_mine)
+    note TEXT DEFAULT '',
+    decided_by TEXT DEFAULT '',
+    decided_at TEXT,
+    admin_decision TEXT NOT NULL DEFAULT '',     -- privileged: '' | keep | remove
+    admin_by TEXT DEFAULT '',
+    process_id INTEGER REFERENCES processes(id)  -- removal work for IT
+);
+CREATE INDEX IF NOT EXISTS ix_review_lines ON review_lines(review_id, rm_id);
+
 CREATE TABLE IF NOT EXISTS processed_mail (
     message_id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL

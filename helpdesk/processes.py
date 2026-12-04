@@ -20,7 +20,9 @@ from .security import new_token, token_hash
 
 log = logging.getLogger("helpdesk.processes")
 
-KINDS = {"onboard": N_("Постъпване"), "change": N_("Промяна"), "offboard": N_("Напускане")}
+KINDS = {"onboard": N_("Постъпване"), "change": N_("Промяна"), "offboard": N_("Напускане"),
+         "review": N_("Махане на достъп (преглед)")}  # review: created by the access review (task 51)
+STARTABLE = ("onboard", "change", "offboard")
 STATES = {"request": N_("Чака формата на ръководителя"), "open": N_("В изпълнение"), "done": N_("Завършен"),
           "cancelled": N_("Отказан")}
 TOKEN_DAYS = 30
@@ -76,7 +78,7 @@ class ProcessService:
     def template(self, kind: str) -> list[str]:
         text = self.cfg["process_templates"].get(kind)
         if text is None:
-            text = DEFAULT_TEMPLATES[kind]
+            text = DEFAULT_TEMPLATES.get(kind, "")
         return [ln.strip() for ln in str(text).splitlines() if ln.strip()]
 
     def add_samples(self) -> int:
@@ -155,6 +157,16 @@ class ProcessService:
                           " created_by, created_at) VALUES (?,?,?,'request',?,?,?,?)",
                           (kind, emp_id, t["id"], mgr["id"] if mgr else None, due, actor["id"], iso(now())))
         return pid
+
+    def add_items(self, pid: int, items: list[tuple[str, str]], by: str = "") -> None:
+        """Append checklist items to an open process (task 51: removals from an access review)."""
+        start = self.db.one("SELECT COALESCE(MAX(sort), -1) + 1 n FROM process_items WHERE process_id=?", (pid,))["n"]
+        for i, (text, auto) in enumerate(items):
+            self.db.run("INSERT INTO process_items (process_id, sort, text, auto) VALUES (?,?,?,?)",
+                        (pid, start + i, text[:500], auto))
+        self.db.run("UPDATE processes SET status='open', token_hash=NULL, submitted_by=COALESCE(NULLIF(submitted_by,''), ?),"
+                    " submitted_at=COALESCE(submitted_at, ?) WHERE id=?", (by[:200], iso(now()), pid))
+        self.refresh(pid)
 
     def new_link(self, pid: int) -> str:
         """A fresh link to the manager's form (any older link stops working)."""
@@ -334,6 +346,8 @@ class ProcessService:
         cat = {r["id"]: r["name"] for r in self.db.all("SELECT id, name FROM catalog_items")}
         lines = [_("Формата е попълнена от {who} на {when}.").format(
             who=p["submitted_by"] or "-", when=self.mailer._dt(p["submitted_at"]))]
+        if p["kind"] == "review":
+            return "\n".join(lines[:1] + [f"{_('Преглед на достъпа')}: {d.get('review', '-')}"])
         if p["kind"] == "offboard":
             lines += [f"{_('Последен работен ден')}: {p['due_date'] or '-'}",
                       f"{_('Поща към')}: {d.get('forward_to') or '-'}", f"{_('Файлове към')}: {d.get('files_to') or '-'}"]

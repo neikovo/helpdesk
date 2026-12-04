@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .dossier import ASSET_KINDS, clean_date
 from .dossier_web import can_dossiers
-from .processes import DEFAULT_TEMPLATES, KINDS, STATES
+from .processes import DEFAULT_TEMPLATES, KINDS, STARTABLE, STATES
 
 
 def register(app: FastAPI, s, h: SimpleNamespace) -> None:
@@ -54,7 +54,8 @@ def register(app: FastAPI, s, h: SimpleNamespace) -> None:
         u = require_admin(request)
         return h.render(request, "dossier_catalog.html", u, access=P.catalog("access", False),
                         software=P.catalog("software", False),
-                        templates={k: "\n".join(P.template(k)) for k in KINDS}, KINDS=KINDS)
+                        templates={k: "\n".join(P.template(k)) for k in STARTABLE},
+                        KINDS={k: KINDS[k] for k in STARTABLE})
 
     @app.post("/dossiers/catalog/save")
     async def catalog_save(request: Request):
@@ -93,7 +94,7 @@ def register(app: FastAPI, s, h: SimpleNamespace) -> None:
         u = require_admin(request)
         form = await form_of(request)
         vals = {}
-        for k in KINDS:
+        for k in STARTABLE:
             text = "\n".join(ln.strip()[:300] for ln in str(form.get(k) or "").splitlines() if ln.strip())
             vals[k] = text if form.get(f"reset_{k}") is None else DEFAULT_TEMPLATES[k]
         s.settings.save("process_templates", vals)
@@ -109,7 +110,7 @@ def register(app: FastAPI, s, h: SimpleNamespace) -> None:
         form = await form_of(request)
         emp = s.dossier.employee(emp_id)
         kind = str(form.get("kind") or "")
-        if not emp or kind not in KINDS:
+        if not emp or kind not in STARTABLE:
             raise HTTPException(404)
         mgr = str(form.get("manager_id") or "")
         manager_id = int(mgr) if mgr.isdigit() else emp["manager_id"]

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Отговори") }} - {{ rm.review_name }}{% endblock %}
+{% block content %}
+<div class="small muted"><a href="/reviews/{{ rm.review_id }}">← {{ _("Преглед на достъпа") }} {{ rm.review_name }}</a></div>
+<h1>{{ rm.manager_name or _("ИТ (служители без ръководител)") }}</h1>
+<p class="small muted">{{ rm.submitted_by }} · {{ fmt_dt(rm.submitted_at) }}</p>
+{% for g in groups %}
+<div class="panel">
+  <h2><a href="/dossiers/{{ g.id }}">{{ g.name }}</a>{% if g.member and g.member.decision == 'not_mine' %} <span class="badge st-waiting">{{ _("Не е в моя екип") }}</span>{% endif %}</h2>
+  {% if g.lines %}<table><tbody>{% for ln in g.lines %}
+    <tr><td>{{ ln.label }}</td>
+      <td><span class="badge {{ 'st-resolved' if ln.decision == 'keep' else 'st-waiting' if ln.decision == 'remove' else 'st-closed' }}">{{ _(DECISIONS[ln.decision]) }}</span>
+        {% if ln.privileged %}<span class="small muted"> · {{ _("администратор") }}: {{ _(DECISIONS[ln.admin_decision]) }}</span>{% endif %}</td>
+      <td class="small muted">{{ ln.note }}</td>
+      <td class="small">{% if ln.process_id %}<a href="/processes/{{ ln.process_id }}">{{ _("заявка за махане") }}</a>{% endif %}</td></tr>
+  {% endfor %}</tbody></table>{% else %}<p class="small muted">{{ _("Няма записан специален достъп.") }}</p>{% endif %}
+</div>
+{% endfor %}
+{% endblock %}

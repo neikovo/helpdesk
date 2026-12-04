@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Преглед на достъпа") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<h1>{{ _("Преглед на достъпа") }}</h1>
+{% include "_dossier_tabs.html" %}
+<div class="row">
+<div class="grow">
+  <div class="panel" style="padding:0">
+  {% if rows %}
+  <table>
+    <thead><tr><th>{{ _("Преглед") }}</th><th>{{ _("Срок") }}</th><th>{{ _("Отговорили") }}</th><th>{{ _("Редове") }}</th><th>{{ _("За махане") }}</th><th>{{ _("Състояние") }}</th></tr></thead>
+    <tbody>{% for r in rows %}
+    <tr><td><a href="/reviews/{{ r.id }}"><b>{{ r.name }}</b></a><div class="small muted">{{ fmt_dt(r.created_at, False) }} · {{ r.created_by }}</div></td>
+      <td class="small">{{ r.due_date|fmt_date }}</td>
+      <td>{{ r.answered }}/{{ r.reviewers }}</td><td>{{ r.lines }}</td><td>{{ r.removals }}</td>
+      <td><span class="badge {{ 'st-in_progress' if r.status == 'open' else 'st-closed' }}">{{ _("отворен") if r.status == 'open' else _("затворен") }}</span></td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<div class="empty">{{ _("Още няма прегледи на достъпа.") }}</div>{% endif %}
+  </div>
+  <p class="small muted">{{ _("Всеки пряк ръководител получава линк (без вход) и потвърждава или посочва за махане достъпа на своите хора: папки, важните групи в AD, системи извън AD, лицензи, физически достъп. Служителите без ръководител се преглеждат от ИТ; привилегированите групи се потвърждават и от администратор.") }}</p>
+</div>
+{% if user.role == 'admin' %}
+<div class="side">
+  <div class="panel">
+    <h2>{{ _("Нов преглед") }}</h2>
+    <form method="post" action="/reviews/start" onsubmit="return confirm('{{ _('Ще бъдат изпратени линкове на всички преки ръководители. Продължаване?') }}')">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label>{{ _("Име") }}</label><input type="text" name="name" value="{{ suggested }}" maxlength="100">
+      <label>{{ _("Срок") }}</label><input type="date" name="due_date">
+      <p class="small muted">{{ _("Празно = след {n} дни.").format(n=conf.due_days) }}</p>
+      <button class="btn">{{ _("Започни преглед") }}</button>
+    </form>
+  </div>
+  <div class="panel">
+    <h2>{{ _("Автоматично") }}</h2>
+    <form method="post" action="/reviews/settings">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label style="font-weight:400"><input type="checkbox" name="auto" value="1" {{ 'checked' if conf.auto }}> {{ _("започвай преглед автоматично") }}</label>
+      <label>{{ _("През месеците") }}</label>
+      <div class="chk" style="grid-template-columns:repeat(6, 1fr);max-height:none">{% for m in range(1, 13) %}<label><input type="checkbox" name="months" value="{{ m }}" {{ 'checked' if m in conf.months }}> {{ m }}</label>{% endfor %}</div>
+      <div class="grid2">
+        <div><label>{{ _("Срок (дни)") }}</label><input type="text" name="due_days" value="{{ conf.due_days }}" inputmode="numeric"></div>
+        <div><label>{{ _("Напомняне след (дни)") }}</label><input type="text" name="remind_days" value="{{ conf.remind_days }}" inputmode="numeric"></div>
+      </div>
+      <p><button class="btn sec">{{ _("Запази") }}</button></p>
+    </form>
+  </div>
+</div>
+{% endif %}
+</div>
+{% endblock %}

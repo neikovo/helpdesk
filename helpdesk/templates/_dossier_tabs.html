@@ -5,6 +5,7 @@
   <a href="/processes" class="{{ 'on' if p.startswith('/processes') }}">{{ _("Процеси") }}</a>
   <a href="/dossiers/registers" class="{{ 'on' if p == '/dossiers/registers' }}">{{ _("Лицензи и системи") }}</a>
   <a href="/dossiers/expiring" class="{{ 'on' if p == '/dossiers/expiring' }}">{{ _("Срокове") }}</a>
+  <a href="/reviews" class="{{ 'on' if p.startswith('/reviews') }}">{{ _("Преглед на достъпа") }}</a>
   <a href="/dossiers/folders" class="{{ 'on' if p == '/dossiers/folders' }}">{{ _("Папки") }}</a>
   <a href="/dossiers/ad" class="{{ 'on' if p == '/dossiers/ad' }}">{{ _("AD проверка") }}</a>
   {% if user.role == 'admin' %}<a href="/dossiers/catalog" class="{{ 'on' if p == '/dossiers/catalog' }}">{{ _("Каталог") }}</a>{% endif %}

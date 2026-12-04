@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Преглед на достъпа") }} {{ rm.review_name }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+{% if not public %}<div class="small muted"><a href="/reviews/{{ rm.review_id }}">← {{ _("Преглед на достъпа") }} {{ rm.review_name }}</a></div>{% endif %}
+<h1>{{ _("Преглед на достъпа") }} {{ rm.review_name }}</h1>
+<div class="panel" style="max-width:900px">
+  <p style="margin-top:0">{% if rm.manager_name %}{{ _("Ръководител") }}: <b>{{ rm.manager_name }}</b> · {% endif %}{{ _("Срок") }}: <b>{{ rm.due_date|fmt_date }}</b></p>
+  <p class="small muted" style="margin-bottom:0">{{ _("За всеки ред: „Потвърждавам“ - достъпът е нужен; „Да се махне“ - ИТ ще го махне. Всички редове са отбелязани „Потвърждавам“ - сменете само това, което трябва да се махне.") }}</p>
+  {% if not public %}<p class="small" style="color:var(--warn);margin-bottom:0">{{ _("Попълвате прегледа в helpdesk - записва се кой го е направил.") }}</p>{% endif %}
+</div>
+<form method="post" action="{{ action }}" style="max-width:900px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for g in groups %}
+  <div class="panel">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:baseline">
+      <h2 style="margin:0">{{ g.name }} <span class="small muted">{{ g.position }}{{ ' · ' ~ g.department if g.department }}</span></h2>
+      {% if g.member %}<label class="small" style="font-weight:400;margin:0"><input type="checkbox" name="d{{ g.member.id }}" value="not_mine"> {{ _("не е в моя екип") }}</label>{% endif %}
+    </div>
+    {% if g.lines %}
+    <table style="margin-top:8px">
+      <tbody>{% for ln in g.lines %}
+      <tr>
+        <td class="small muted" style="width:110px">{{ _(LINE_KINDS[ln.kind]) }}{% if ln.privileged %} <span class="badge st-in_progress">{{ _("привилегирован") }}</span>{% endif %}</td>
+        <td>{{ ln.label }}</td>
+        <td style="white-space:nowrap"><label style="display:inline;font-weight:400;margin-right:10px"><input type="radio" name="d{{ ln.id }}" value="keep" checked> {{ _("Потвърждавам") }}</label>
+          <label style="display:inline;font-weight:400;color:var(--bad)"><input type="radio" name="d{{ ln.id }}" value="remove"> {{ _("Да се махне") }}</label></td>
+        <td><input type="text" name="n{{ ln.id }}" placeholder="{{ _('бележка') }}" maxlength="500" style="padding:4px 6px;font-size:12px"></td>
+      </tr>
+      {% endfor %}</tbody>
+    </table>
+    {% else %}<p class="small muted">{{ _("Няма записан специален достъп.") }}</p>{% endif %}
+  </div>
+  {% endfor %}
+  <div class="panel"><button class="btn">{{ _("Изпрати") if public else _("Запази прегледа") }}</button></div>
+</form>
+{% endblock %}

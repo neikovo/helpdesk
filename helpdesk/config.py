@@ -87,6 +87,12 @@ DEFAULTS: dict = {
         "rules": {},            # event -> {"it": bool, "employee": bool, "manager": bool}
     },
     "process_templates": {},
+    "review": {                 # task 51: access review campaigns
+        "auto": False,
+        "months": [1, 4, 7, 10],  # started automatically on the 1st working check of these months
+        "due_days": 14,
+        "remind_days": 5,
+    },
     "records": {                # task 50: documents, trainings, reminders
         "required_docs": ["Правила за ползване на ИТ", "Декларация за поверителност",
                           "Политика за киберсигурност"],

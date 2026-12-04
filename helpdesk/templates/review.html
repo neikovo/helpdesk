@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}{{ rev.name }} - {{ _("Преглед на достъпа") }}{% endblock %}
+{% block content %}
+<div class="small muted"><a href="/reviews">← {{ _("Преглед на достъпа") }}</a></div>
+<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+  <h1>{{ _("Преглед на достъпа") }} {{ rev.name }} <span class="badge {{ 'st-in_progress' if rev.status == 'open' else 'st-closed' }}">{{ _("отворен") if rev.status == 'open' else _("затворен") }}</span></h1>
+  <div style="display:flex;gap:8px">
+    <a class="btn sec" href="/reviews/{{ rev.id }}?export=xlsx">⤓ Excel</a>
+    {% if user.role == 'admin' and rev.status == 'open' %}<form method="post" action="/reviews/{{ rev.id }}/close" style="margin:0" onsubmit="return confirm('{{ _('Да се затвори ли прегледът? Линковете спират да работят.') }}')"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sec">{{ _("Затвори прегледа") }}</button></form>{% endif %}
+  </div>
+</div>
+<div class="kpis" style="grid-template-columns:repeat(5, minmax(120px, 1fr))">
+  <div class="kpi"><div class="l">{{ _("Срок") }}</div><div class="v" style="font-size:18px">{{ rev.due_date|fmt_date }}</div></div>
+  <div class="kpi"><div class="l">{{ _("Отговорили") }}</div><div class="v">{{ reviewers|selectattr('submitted_at')|list|length }}/{{ reviewers|length }}</div></div>
+  <div class="kpi"><div class="l">{{ _("Потвърдени") }}</div><div class="v" style="color:var(--ok)">{{ st.keep }}</div></div>
+  <div class="kpi {{ 'bad' if st.remove }}"><div class="l">{{ _("За махане") }}</div><div class="v">{{ st.remove }}</div></div>
+  <div class="kpi"><div class="l">{{ _("Махнати") }}</div><div class="v">{{ st.done }}/{{ st.todo }}</div></div>
+</div>
+<div class="row">
+<div class="grow">
+  <div class="panel" style="padding:0">
+    <h2 style="padding:16px 18px 0">{{ _("Ръководители") }}</h2>
+    <table>
+      <thead><tr><th>{{ _("Преглежда") }}</th><th>{{ _("Служители") }}</th><th>{{ _("Отговор") }}</th><th>{{ _("За махане") }}</th><th></th></tr></thead>
+      <tbody>{% for r in reviewers %}
+      <tr><td><b>{{ r.manager_name or _("ИТ (служители без ръководител)") }}</b><div class="small muted">{{ r.manager_email or '' }}</div></td>
+        <td>{{ r.people }}</td>
+        <td class="small">{% if r.submitted_at %}<span style="color:var(--ok)">✓ {{ fmt_dt(r.submitted_at) }}</span><div class="muted">{{ r.submitted_by }}</div>{% else %}<span style="color:var(--warn)">{{ _("чака") }}</span>{% if r.sent_at %}<div class="muted">{{ _("линк") }}: {{ fmt_dt(r.sent_at) }}</div>{% endif %}{% endif %}</td>
+        <td>{{ r.removals or '—' }}</td>
+        <td style="white-space:nowrap;text-align:right">
+          {% if r.submitted_at %}<a class="btn small sec" href="/reviews/{{ rev.id }}/answers/{{ r.id }}">{{ _("Отговори") }}</a>
+          {% elif rev.status == 'open' %}
+            {% if r.manager_email %}<form method="post" action="/reviews/{{ rev.id }}/send/{{ r.id }}" style="display:inline;margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small sec" title="{{ _('Изпрати нов линк') }}">✉</button></form>{% endif %}
+            <a class="btn small" href="/reviews/{{ rev.id }}/fill/{{ r.id }}">{{ _("Попълни") if not r.manager_id else _("Попълни вместо него") }}</a>
+          {% endif %}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+<div class="side" style="width:400px">
+  <div class="panel" id="privileged">
+    <h2>{{ _("Привилегировани групи - втора проверка") }}</h2>
+    {% if priv %}
+    <ul class="timeline" style="font-size:13px;color:var(--text)">{% for ln in priv %}
+      <li><a href="/dossiers/{{ ln.employee_id }}">{{ ln.employee_name }}</a> · <b>{{ ln.label }}</b>
+        <span class="small muted">· {{ _("ръководител") }}: {{ _(DECISIONS_LABELS[ln.decision]) }}</span>
+        {% if user.role == 'admin' %}<form method="post" action="/reviews/{{ rev.id }}/privileged/{{ ln.id }}" style="display:flex;gap:4px;margin:4px 0 0"><input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn small" name="decision" value="keep">{{ _("Потвърждавам") }}</button><button class="btn small sec" name="decision" value="remove">{{ _("Да се махне") }}</button></form>{% endif %}</li>
+    {% endfor %}</ul>
+    {% else %}<p class="small" style="color:var(--ok)">✓ {{ _("Няма чакащи") }}</p>{% endif %}
+  </div>
+  <div class="panel">
+    <h2>{{ _("Махане - заявки към ИТ") }}</h2>
+    {% if procs %}<ul class="timeline" style="font-size:13px;color:var(--text)">{% for p in procs %}
+      <li><a href="/processes/{{ p.id }}">{{ p.employee_name }}</a> · {{ p.closed }}/{{ p.total }}{% if p.status == 'done' %} ✓{% endif %}</li>
+    {% endfor %}</ul>
+    {% else %}<p class="small muted">{{ _("Още няма поискано махане.") }}</p>{% endif %}
+  </div>
+</div>
+</div>
+{% endblock %}

@@ -197,6 +197,36 @@ def dossier_workbook(db, lang: str) -> Workbook:
     return wb
 
 
+def review_workbook(db, rev, lang: str) -> Workbook:
+    """Task 51: every line of an access review with the decisions - evidence for the auditor."""
+    from .reviews import DECISIONS, LINE_KINDS
+    _ = gettext(lang)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = _("Преглед на достъпа")[:31]
+    rows = db.all("SELECT l.*, e.emp_no, e.name AS employee_name, m.name AS manager_name FROM review_lines l"
+                  " JOIN employees e ON e.id=l.employee_id JOIN review_managers rm ON rm.id=l.rm_id"
+                  " LEFT JOIN employees m ON m.id=rm.manager_id WHERE l.review_id=? AND l.kind<>'member'"
+                  " ORDER BY m.name, e.name, l.kind", (rev["id"],))
+    _sheet(ws, [_("Преглежда"), _("Служител"), _("Вид"), _("Достъп"), _("Привилегирован"), _("Решение"),
+                _("Бележка"), _("Решил"), _("Кога"), _("Администратор"), _("Махнато")],
+           [[r["manager_name"] or _("ИТ (служители без ръководител)"), f"{r['emp_no']} {r['employee_name']}",
+             _(LINE_KINDS.get(r["kind"], r["kind"])), r["label"], _("да") if r["privileged"] else "",
+             _(DECISIONS.get(r["decision"], r["decision"])), r["note"], r["decided_by"], _local(r["decided_at"]),
+             _(DECISIONS.get(r["admin_decision"], "")) if r["privileged"] else "",
+             _done(db, r)] for r in rows],
+           [24, 26, 14, 36, 10, 14, 24, 26, 16, 14, 10])
+    return wb
+
+
+def _done(db, r) -> str:
+    if not r["process_id"]:
+        return ""
+    auto = {"folder": f"no_folder:{r['ref']}", "group": f"no_group:{r['ref']}", "record": f"record_ended:{r['ref']}"}
+    it = db.one("SELECT state FROM process_items WHERE process_id=? AND auto=?", (r["process_id"], auto.get(r["kind"], "")))
+    return "✓" if it and it["state"] != "open" else "…"
+
+
 def to_bytes(wb: Workbook) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)

@@ -43,6 +43,7 @@ class Workers:
             if t - last_close >= 3600:
                 self._safe("processes", self.s.processes.remind)  # task 49: reminders, automatic ticks
                 self._safe("records", self.s.records.check_alerts)  # task 50: expiring KEP, trainings, licences
+                self._safe("reviews", self.s.reviews.tick)  # task 51: access review reminders / quarterly start
                 self._safe("autoclose", self.s.tickets.auto_close)
                 self._safe("outbox-prune", self.s.mailer.prune)
                 last_close = t

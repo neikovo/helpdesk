@@ -31,7 +31,7 @@
     {% endif %}
     <form method="post" action="/dossiers/{{ emp.id }}/process" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <div><label>{{ _("Процес") }}</label><select name="kind" style="width:auto">{% for k, l in PROCESS_KINDS.items() %}<option value="{{ k }}" {{ 'selected' if (k == 'onboard' and not procs) }}>{{ _(l) }}</option>{% endfor %}</select></div>
+      <div><label>{{ _("Процес") }}</label><select name="kind" style="width:auto">{% for k, l in PROCESS_KINDS.items() if k != 'review' %}<option value="{{ k }}" {{ 'selected' if (k == 'onboard' and not procs) }}>{{ _(l) }}</option>{% endfor %}</select></div>
       <div><label>{{ _("Дата") }}</label><input type="date" name="due_date" value="{{ emp.start_date or '' if not procs else '' }}" style="width:auto"></div>
       <div><label>{{ _("Формата попълва") }}</label><select name="manager_id" style="width:auto">{% for m in managers %}<option value="{{ m.id }}" {{ 'selected' if m.id == emp.manager_id }}>{{ m.name }}</option>{% endfor %}<option value="" {{ 'selected' if not emp.manager_id }}>—</option></select></div>
       <label style="font-weight:400"><input type="checkbox" name="send" value="1" checked> {{ _("изпрати линк по имейл") }}</label>
