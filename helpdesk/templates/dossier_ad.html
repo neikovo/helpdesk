@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}{{ _("AD проверка") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% macro who(i) %}{% if i.emp %}<a href="/dossiers/{{ i.emp.id }}">{{ i.emp.name }}</a> <span class="muted small">{{ i.a.sam if i.a else i.sam }}</span>{% else %}<b>{{ i.a.sam }}</b> <span class="muted small">{{ i.a.display_name }}</span>{% endif %}{% endmacro %}
+{% macro section(title, items, hint='') %}
+<div class="panel">
+  <h2>{{ title }} <span class="muted small">({{ items|length }})</span></h2>
+  {% if hint %}<p class="small muted" style="margin-top:-6px">{{ hint }}</p>{% endif %}
+  {% if items %}<ul class="timeline" style="font-size:13px;color:var(--text)">{% for i in items %}<li>{{ caller(i) }}</li>{% endfor %}</ul>
+  {% else %}<p class="small" style="color:var(--ok)">✓ {{ _("Няма") }}</p>{% endif %}
+</div>
+{% endmacro %}
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+  <h1>{{ _("Проверка на акаунтите в AD") }}</h1>
+  <form method="post" action="/dossiers/ad/sync" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">↻ {{ _("Синхронизирай сега") }}</button></form>
+</div>
+{% include "_dossier_tabs.html" %}
+<div class="panel small">
+  {% if not st %}{{ _("Още не е правена синхронизация с AD.") }}
+  {% elif st.ok %}✓ {{ _("Последна синхронизация: {d} · {u} акаунта, {g} групи, {c} промени, {a} известия.").format(d=fmt_dt(st.ts), u=st.users, g=st.groups, c=st.changes, a=st.alerts) }}
+  {% else %}<span style="color:var(--bad)">✕ {{ _("Последният опит ({d}) не успя: {err}").format(d=fmt_dt(st.ts), err=st.error) }}</span>{% if st.last_ok %} · {{ _("последна успешна: {d}").format(d=fmt_dt(st.last_ok)) }}{% endif %}{% endif %}
+  <br><span class="muted">{% if conf.enabled %}{{ _("Автоматично всеки ден след {h}:00.").format(h=conf.sync_hour) }}{% else %}{{ _("Автоматичната синхронизация е изключена.") }}{% endif %}
+  {% if not ldap_server or not conf.bind_user %} {{ _("Не са зададени AD сървър и акаунт за четене.") }}{% endif %}
+  {% if user.role == 'admin' %}<a href="/dossiers/settings">{{ _("Настройки") }}</a>{% endif %}</span>
+</div>
+<div class="row" style="align-items:flex-start">
+<div class="grow">
+  {% call(i) section(_("Напуснали с активен акаунт"), rep.left_active, _("Акаунтът трябва да се забрани в последния работен ден.")) %}{{ who(i) }}{% endcall %}
+  {% call(i) section(_("Забранени акаунти на активни служители"), rep.disabled) %}{{ who(i) }}{% endcall %}
+  {% call(i) section(_("Заключени акаунти"), rep.locked) %}{{ who(i) }}{% endcall %}
+  {% call(i) section(_("Изтичащи или изтекли пароли"), rep.pwd) %}{{ who(i) }} · {% if i.pwd_days < 0 %}<b style="color:var(--bad)">{{ _("изтекла на {d}").format(d=fmt_dt(i.a.pwd_expires, False)) }}</b>{% else %}{{ _("изтича на {d} (след {n} дни)").format(d=fmt_dt(i.a.pwd_expires, False), n=i.pwd_days) }}{% endif %}{% endcall %}
+  {% call(i) section(_("Изтичащи акаунти (временни / външни)"), rep.acct) %}{{ who(i) }} · {{ fmt_dt(i.a.expires, False) }}{% if i.acct_days is not none %} ({{ _("след {n} дни").format(n=i.acct_days) if i.acct_days >= 0 else _("изтекъл") }}){% endif %}{% endcall %}
+  {% call(i) section(_("Неизползвани акаунти"), rep.inactive, _("Без вход повече от {n} дни.").format(n=conf.inactive_days)) %}{{ who(i) }} · {{ _("последен вход преди {n} дни").format(n=i.idle_days) }}{% endcall %}
+</div>
+<div class="side" style="width:420px">
+  {% call(i) section(_("Акаунти в AD без досие"), rep.no_dossier, _("Активни акаунти, които не са свързани с досие (може да са служебни акаунти).")) %}{{ who(i) }}{% if i.a.mail %} <span class="muted small">{{ i.a.mail }}</span>{% endif %}{% endcall %}
+  {% call(i) section(_("Досиета без акаунт в AD"), rep.no_account) %}<a href="/dossiers/{{ i.emp.id }}">{{ i.emp.name }}</a> <span class="muted small">{{ i.sam or _("не е посочен акаунт") }}</span>{% endcall %}
+  {% call(i) section(_("Привилегировани групи"), rep.privileged, _("Проверете, че тези права са нужни и одобрени.")) %}{{ who(i) }} · <span class="small">{{ i.groups|join(', ') }}</span>{% endcall %}
+  {% call(i) section(_("Групи извън конвенцията"), rep.odd_groups, _("Започват с „{p}“, но не завършват на _RW или _RO.").format(p=conf.share_prefix)) %}{{ i }}{% endcall %}
+</div>
+</div>
+{% endblock %}

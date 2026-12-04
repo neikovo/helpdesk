@@ -71,6 +71,21 @@ DEFAULTS: dict = {
         "holidays": [],            # "DD.MM.YYYY"
         "always_on": ["P1"],       # priorities still counted 24/7
     },
+    "adsync": {                 # task 48: nightly read-only AD sync for the employee dossiers
+        "enabled": False,
+        "bind_user": "",        # read-only service account (user@domain or DOMAIN\user)
+        "bind_password": "",
+        "search_base": "",      # where the user accounts are; empty = [ldap] base_dn
+        "share_prefix": "DL_Share_",  # DL_Share_<folder>_RW / _RO
+        "sync_hour": 6,
+        "inactive_days": 60,
+        "pwd_warn_days": [14, 7, 3, 1],
+        "account_warn_days": [14, 7, 1],
+    },
+    "dossier_notify": {         # task 48: who gets each AD alert
+        "it_emails": [],
+        "rules": {},            # event -> {"it": bool, "employee": bool, "manager": bool}
+    },
     "notify": {                 # task 27: who gets a mail about a new ticket
         "new_ticket_staff": "all",  # all | high (P1/P2) | none
     },

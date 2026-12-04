@@ -43,7 +43,8 @@ EMP_FIELDS = {  # field -> label (for the change history)
     "name": N_("Име"), "position": N_("Длъжност"), "department": N_("Отдел"), "manager_id": N_("Ръководител"),
     "location": N_("Месторабота"), "email": N_("Имейл"), "phone": N_("Телефон"),
     "start_date": N_("Постъпване"), "end_date": N_("Напускане"), "status": N_("Статус"),
-    "employment": N_("Тип заетост"), "user_id": N_("Акаунт"), "notes": N_("Бележки"),
+    "employment": N_("Тип заетост"), "user_id": N_("Акаунт"), "ad_username": N_("AD акаунт"),
+    "notes": N_("Бележки"),
 }
 ASSET_FIELDS = {
     "kind": N_("Тип"), "model": N_("Марка / модел"), "serial": N_("Сериен номер"), "hostname": N_("Име в мрежата"),
@@ -135,7 +136,8 @@ class DossierService:
             "start_date": clean_date(form.get("start_date")), "end_date": clean_date(form.get("end_date")),
             "status": form.get("status") if form.get("status") in EMP_STATUS else "active",
             "employment": form.get("employment") if form.get("employment") in EMPLOYMENT else "contract",
-            "user_id": int(user) if str(user).isdigit() else None, "notes": txt("notes", 4000),
+            "user_id": int(user) if str(user).isdigit() else None,
+            "ad_username": txt("ad_username", 100).split("\\")[-1], "notes": txt("notes", 4000),
         }
 
     def validate_employee(self, data: dict, emp_id: int | None) -> list[str]:

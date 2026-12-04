@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Настройки на досиетата") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<h1>{{ _("Настройки на досиетата") }}</h1>
+{% include "_dossier_tabs.html" %}
+<div class="row">
+<div class="grow panel" style="max-width:620px">
+  <h2>{{ _("Синхронизация с AD (само четене)") }}</h2>
+  <p class="small muted">{{ _("Сървър и домейн: от [ldap] в config.toml ({srv}). Helpdesk само чете от AD - нищо не се променя там.").format(srv=ldap.server or '—') }}</p>
+  <form method="post" action="/dossiers/settings/ad">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label style="font-weight:400"><input type="checkbox" name="enabled" value="1" {{ 'checked' if conf.enabled }}> {{ _("автоматична синхронизация всеки ден") }}</label>
+    <div class="grid2">
+      <div><label>{{ _("Акаунт за четене") }}</label><input type="text" name="bind_user" value="{{ conf.bind_user }}" placeholder="svc-helpdesk@firma.local" autocomplete="off"></div>
+      <div><label>{{ _("Парола") }}</label><input type="password" name="bind_password" placeholder="{{ _('запазена - празно = без промяна') if has_password else '' }}" autocomplete="new-password"></div>
+    </div>
+    <label>{{ _("Къде са потребителите (OU)") }}</label><input type="text" name="search_base" value="{{ conf.search_base }}" placeholder="{{ ldap.base_dn or 'OU=Staff,DC=firma,DC=local' }}">
+    <div class="grid3">
+      <div><label>{{ _("Час на синхронизация") }}</label><input type="text" name="sync_hour" value="{{ conf.sync_hour }}" inputmode="numeric"></div>
+      <div><label>{{ _("Префикс на групите за папки") }}</label><input type="text" name="share_prefix" value="{{ conf.share_prefix }}"></div>
+      <div><label>{{ _("Неизползван след (дни)") }}</label><input type="text" name="inactive_days" value="{{ conf.inactive_days }}" inputmode="numeric"></div>
+    </div>
+    <div class="grid2">
+      <div><label>{{ _("Напомняне за паролата (дни преди)") }}</label><input type="text" name="pwd_warn_days" value="{{ conf.pwd_warn_days|join(', ') }}"></div>
+      <div><label>{{ _("Напомняне за изтичащ акаунт (дни преди)") }}</label><input type="text" name="account_warn_days" value="{{ conf.account_warn_days|join(', ') }}"></div>
+    </div>
+    <p class="small muted">{{ _("Акаунтът за четене е обикновен потребител в домейна, без администраторски права. Паролата се пази криптирана.") }}</p>
+    <p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn">{{ _("Запази") }}</button>
+      <button class="btn sec" name="test" value="1">{{ _("Запази и провери връзката") }}</button></p>
+  </form>
+</div>
+<div class="grow panel" id="notify">
+  <h2>{{ _("Известия по имейл") }}</h2>
+  <form method="post" action="/dossiers/settings/notify">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ _("Адреси на ИТ") }}</label>
+    <input type="text" name="it_emails" value="{{ (notify.it_emails or [])|join(', ') }}" placeholder="it@firma.bg, admin@firma.bg">
+    <p class="small muted">{{ _("Изберете кой получава писмо за всяко събитие. Едно и също събитие не се изпраща два пъти.") }}</p>
+    <table>
+      <thead><tr><th>{{ _("Събитие") }}</th>{% for r, l in RECIPIENTS.items() %}<th style="text-align:center">{{ _(l) }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for k, v in ALERTS.items() %}
+      <tr><td>{{ _(v[0]) }}</td>
+        {% for r in RECIPIENTS %}<td style="text-align:center"><input type="checkbox" name="{{ k }}:{{ r }}" value="1" {{ 'checked' if rules[k][r] }}></td>{% endfor %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="small muted">{{ _("Паролата: напомняне в избраните дни преди изтичане. Служителят получава кратко писмо как да смени паролата. Писмата излизат след синхронизацията.") }}</p>
+    <p><button class="btn">{{ _("Запази") }}</button></p>
+  </form>
+</div>
+</div>
+{% endblock %}

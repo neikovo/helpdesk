@@ -270,6 +270,51 @@ CREATE TABLE IF NOT EXISTS handover_items (
     PRIMARY KEY (handover_id, asset_id)
 );
 
+CREATE TABLE IF NOT EXISTS ad_accounts (         -- task 48: user accounts as seen at the last AD sync
+    sam TEXT PRIMARY KEY COLLATE NOCASE,
+    dn TEXT DEFAULT '',
+    upn TEXT DEFAULT '',
+    mail TEXT DEFAULT '',
+    display_name TEXT DEFAULT '',
+    created TEXT,
+    expires TEXT,                                -- account expiry (UTC ISO) or NULL = never
+    pwd_last_set TEXT,
+    pwd_expires TEXT,                            -- NULL = never / unknown
+    pwd_never INTEGER NOT NULL DEFAULT 0,
+    disabled INTEGER NOT NULL DEFAULT 0,
+    locked INTEGER NOT NULL DEFAULT 0,
+    last_logon TEXT,
+    groups_json TEXT NOT NULL DEFAULT '[]',      -- effective groups (nested included)
+    direct_json TEXT NOT NULL DEFAULT '[]',      -- groups the account is directly in
+    seen_at TEXT,
+    gone INTEGER NOT NULL DEFAULT 0              -- no longer found in AD
+);
+
+CREATE TABLE IF NOT EXISTS shares (              -- task 48: optional details of a shared folder
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,    -- as in DL_Share_<name>_RW
+    path TEXT DEFAULT '',
+    owner TEXT DEFAULT '',
+    backup TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS employee_shares (     -- task 48: folder access entered by hand
+    id INTEGER PRIMARY KEY,
+    employee_id INTEGER NOT NULL REFERENCES employees(id),
+    share TEXT NOT NULL,                         -- folder name or path
+    access TEXT NOT NULL DEFAULT 'rw',           -- rw | ro
+    notes TEXT DEFAULT '',
+    by_name TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dossier_alerts (      -- task 48: alerts already mailed (not sent twice)
+    key TEXT PRIMARY KEY,
+    sent_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS processed_mail (
     message_id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL
@@ -344,6 +389,9 @@ class Database:
             if "dossier_access" not in cols:
                 # task 47: IT staff allowed to see employee dossiers (administrators always are)
                 c.execute("ALTER TABLE users ADD COLUMN dossier_access INTEGER NOT NULL DEFAULT 0")
+            ecols = {r["name"] for r in c.execute("PRAGMA table_info(employees)")}
+            if "ad_username" not in ecols:  # task 48: AD account (sAMAccountName) when not taken from the user
+                c.execute("ALTER TABLE employees ADD COLUMN ad_username TEXT DEFAULT ''")
             acols = {r["name"] for r in c.execute("PRAGMA table_info(audit_log)")}
             if "employee_id" not in acols:  # task 47: dossier history
                 c.execute("ALTER TABLE audit_log ADD COLUMN employee_id INTEGER")

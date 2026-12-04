@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Папки") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<h1>{{ _("Споделени папки") }}</h1>
+{% include "_dossier_tabs.html" %}
+<p class="small muted">{{ _("Папките се разпознават сами по AD групите „{p}<папка>_RW“ и „{p}<папка>_RO“ и от ръчно въведения достъп. Пътят, отговорникът и бекъпът са по желание.").format(p=prefix) }}</p>
+<div class="panel" style="padding:0">
+{% if folders %}
+<table>
+  <thead><tr><th>{{ _("Папка") }}</th><th>{{ _("Четене и писане") }}</th><th>{{ _("Само четене") }}</th><th style="width:420px">{{ _("Данни на папката") }}</th></tr></thead>
+  <tbody>
+  {% for f in folders %}
+  <tr>
+    <td><b>{{ f.name }}</b>{% if f.share and f.share.path %}<div class="small muted"><code>{{ f.share.path }}</code></div>{% endif %}</td>
+    <td class="small">{% for w in f.rw %}<div>{% if w.emp_id %}<a href="/dossiers/{{ w.emp_id }}">{{ w.name }}</a>{% else %}{{ w.name }}{% endif %}{% if w.manual %} <span class="muted">({{ _("ръчно") }})</span>{% endif %}</div>{% else %}—{% endfor %}</td>
+    <td class="small">{% for w in f.ro %}<div>{% if w.emp_id %}<a href="/dossiers/{{ w.emp_id }}">{{ w.name }}</a>{% else %}{{ w.name }}{% endif %}{% if w.manual %} <span class="muted">({{ _("ръчно") }})</span>{% endif %}</div>{% else %}—{% endfor %}</td>
+    <td>
+      <details{% if not f.share %}{% endif %}><summary class="small">{% if f.share %}{{ _("Отговорник") }}: {{ f.share.owner or '—' }} · {{ _("Бекъп") }}: {{ f.share.backup or '—' }}{% else %}{{ _("+ добави данни") }}{% endif %}</summary>
+        <form method="post" action="/dossiers/folders/save" style="margin-top:6px">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ f.name }}">
+          <input type="text" name="path" value="{{ f.share.path if f.share else '' }}" placeholder="{{ _('Път') }}: \\srv\Finance" style="margin-bottom:4px">
+          <div class="grid2"><input type="text" name="owner" value="{{ f.share.owner if f.share else '' }}" placeholder="{{ _('Отговорник') }}">
+            <input type="text" name="backup" value="{{ f.share.backup if f.share else '' }}" placeholder="{{ _('Бекъп (напр. всяка нощ)') }}"></div>
+          <input type="text" name="notes" value="{{ f.share.notes if f.share else '' }}" placeholder="{{ _('Бележка') }}" style="margin-top:4px">
+          <button class="btn small" style="margin-top:6px">{{ _("Запази") }}</button>
+        </form>
+        {% if f.share %}<form method="post" action="/dossiers/folders/{{ f.share.id }}/delete" style="margin-top:4px"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small sec">{{ _("Изтрий данните") }}</button></form>{% endif %}
+      </details>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">{{ _("Още няма известни папки - синхронизирайте с AD или добавете папка по-долу.") }}</div>
+{% endif %}
+</div>
+<div class="panel" style="max-width:640px">
+  <h2>{{ _("Добави папка") }}</h2>
+  <form method="post" action="/dossiers/folders/save">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="grid2">
+      <div><label>{{ _("Име") }} *</label><input type="text" name="name" required maxlength="200" placeholder="Finance"></div>
+      <div><label>{{ _("Път") }}</label><input type="text" name="path" placeholder="\\srv\Finance"></div>
+    </div>
+    <div class="grid2">
+      <div><label>{{ _("Отговорник") }}</label><input type="text" name="owner"></div>
+      <div><label>{{ _("Бекъп") }}</label><input type="text" name="backup"></div>
+    </div>
+    <label>{{ _("Бележка") }}</label><input type="text" name="notes">
+    <p><button class="btn">{{ _("Запази") }}</button></p>
+  </form>
+</div>
+{% endblock %}

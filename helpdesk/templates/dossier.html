@@ -20,6 +20,68 @@
     </dl>
   </div>
 
+  <div class="panel" id="ad">
+    <h2>{{ _("AD акаунт") }}</h2>
+    {% if not account %}
+      <p class="muted small">{{ _("Няма посочен AD акаунт - свържете акаунт или попълнете „AD акаунт“ в данните.") }}</p>
+    {% elif account.missing %}
+      <p class="small"><b>{{ account.sam }}</b> · <span style="color:var(--warn)">{{ _("не е намерен при последната синхронизация с AD") }}</span></p>
+    {% else %}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <b>{{ account.sam }}</b>
+        {% if account.gone %}<span class="badge st-closed">{{ _("изтрит от AD") }}</span>
+        {% elif account.disabled %}<span class="badge st-closed" style="background:#fbeceb;color:var(--bad)">{{ _("забранен") }}</span>
+        {% else %}<span class="badge st-resolved">{{ _("активен") }}</span>{% endif %}
+        {% if account.locked %}<span class="badge" style="background:#fbeceb;color:var(--bad)">🔒 {{ _("заключен") }}</span>{% endif %}
+        {% if account.privileged %}<span class="badge st-in_progress" title="{{ account.privileged|join(', ') }}">{{ _("привилегирован") }}</span>{% endif %}
+      </div>
+      {% if emp.status == 'left' and not account.disabled and not account.gone %}<div class="warnbox">⚠ {{ _("Служителят е напуснал, но акаунтът в AD е активен.") }}</div>{% endif %}
+      <dl class="kv">
+        <dt>{{ _("UPN / имейл") }}</dt><dd>{{ account.upn or '—' }}{% if account.mail and account.mail != account.upn %} · {{ account.mail }}{% endif %}</dd>
+        <dt>OU</dt><dd class="small">{{ account.dn.split(',', 1)[1] if ',' in account.dn else account.dn }}</dd>
+        <dt>{{ _("Парола") }}</dt><dd>{% if account.pwd_never %}{{ _("не изтича") }}{% elif account.pwd_days is none %}—{% elif account.pwd_days < 0 %}<b style="color:var(--bad)">{{ _("изтекла на {d}").format(d=fmt_dt(account.pwd_expires, False)) }}</b>{% else %}<span style="{{ 'color:var(--warn);font-weight:600' if account.pwd_days <= 14 }}">{{ _("изтича на {d} (след {n} дни)").format(d=fmt_dt(account.pwd_expires, False), n=account.pwd_days) }}</span>{% endif %}
+          <span class="small muted">· {{ _("сменена") }} {{ fmt_dt(account.pwd_last_set, False) }}</span></dd>
+        <dt>{{ _("Акаунтът изтича") }}</dt><dd>{% if account.expires %}<span style="{{ 'color:var(--warn);font-weight:600' if account.acct_days is not none and account.acct_days <= 14 }}">{{ fmt_dt(account.expires, False) }}</span>{% else %}{{ _("никога") }}{% endif %}</dd>
+        <dt>{{ _("Последен вход") }}</dt><dd>{{ fmt_dt(account.last_logon, False) }}</dd>
+        <dt>{{ _("Създаден") }}</dt><dd>{{ fmt_dt(account.created, False) }}</dd>
+      </dl>
+      <details style="margin-top:8px"><summary class="small">{{ _("Групи ({n})").format(n=account.groups|length) }}</summary>
+        <div class="small" style="margin-top:6px">{% for g in account.groups %}<span class="badge {{ 'st-open' if g in account.direct else 'st-closed' }}" style="margin:2px" title="{{ _('пряко членство') if g in account.direct else _('чрез вложена група') }}">{{ g }}</span>{% endfor %}</div>
+        <p class="small muted">{{ _("Тъмните са преки членства, сивите идват чрез вложени групи.") }}</p>
+      </details>
+      <p class="small muted" style="margin:6px 0 0">{{ _("Данни от синхронизацията с AD на {d}.").format(d=fmt_dt(account.seen_at)) }}</p>
+    {% endif %}
+  </div>
+
+  <div class="panel" id="folders">
+    <h2>{{ _("Достъп до папки") }}</h2>
+    {% if folders %}
+    <table>
+      <thead><tr><th>{{ _("Папка") }}</th><th>{{ _("Право") }}</th><th>{{ _("Откъде") }}</th><th></th></tr></thead>
+      <tbody>
+      {% for f in folders %}
+      <tr>
+        <td><b>{{ f.folder }}</b>{% if f.share and f.share.path %}<div class="small muted"><code>{{ f.share.path }}</code></div>{% endif %}</td>
+        <td>{{ _("четене и писане") if f.access == 'rw' else _("само четене") }}</td>
+        <td class="small">{% for g in f.via %}<div>AD: {{ g }}</div>{% endfor %}
+          {% for m in f.manual %}<div>{{ _("ръчно") }}: {{ 'RW' if m.access == 'rw' else 'RO' }}{% if m.notes %} · {{ m.notes }}{% endif %} <span class="muted">({{ m.by_name }}, {{ fmt_dt(m.created_at, False) }})</span></div>{% endfor %}</td>
+        <td>{% for m in f.manual %}<form method="post" action="/dossiers/{{ emp.id }}/folders/{{ m.id }}/delete" style="margin:0" onsubmit="return confirm('{{ _('Да се махне ли ръчният запис?') }}')"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small sec" title="{{ _('Махни ръчния запис') }}">✕</button></form>{% endfor %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted small">{{ _("Няма известен достъп до папки.") }}</p>{% endif %}
+    <form method="post" action="/dossiers/{{ emp.id }}/folders" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:10px">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div style="flex:1;min-width:180px"><label>{{ _("Папка (име или път)") }}</label><input type="text" name="share" list="folderlist" required maxlength="300" placeholder="Finance / \\srv\Finance"></div>
+      <div><label>{{ _("Право") }}</label><select name="access" style="width:auto"><option value="rw">{{ _("четене и писане") }}</option><option value="ro">{{ _("само четене") }}</option></select></div>
+      <div style="flex:1;min-width:160px"><label>{{ _("Бележка") }}</label><input type="text" name="notes" maxlength="500" placeholder="{{ _('напр. одобрено от М. Георгиева') }}"></div>
+      <button class="btn sec">+ {{ _("Добави ръчно") }}</button>
+    </form>
+    <datalist id="folderlist">{% for f in known_folders %}<option value="{{ f }}">{% endfor %}</datalist>
+    <p class="small muted">{{ _("Автоматично: от AD групите по конвенцията. Ръчно: за достъп, който не минава през такава група.") }}</p>
+  </div>
+
   <div class="panel">
     <h2>{{ _("Зачислена техника") }} ({{ assets|length }})</h2>
     {% if emp.status == 'left' and assets %}<div class="warnbox">⚠ {{ _("Служителят е напуснал, но още има зачислена техника - върнете я с протокол.") }}</div>{% endif %}
@@ -130,6 +192,7 @@
       <div><label>{{ _("Служебен имейл") }}</label><input type="email" name="email" value="{{ emp.email }}"></div>
       <div><label>{{ _("Телефон / вътрешен") }}</label><input type="text" name="phone" value="{{ emp.phone }}"></div>
     </div>
+    <label>{{ _("AD акаунт (потребителско име)") }}</label><input type="text" name="ad_username" value="{{ emp.ad_username or '' }}" maxlength="100" placeholder="{{ _('по подразбиране - от свързания акаунт') }}">
     <label>{{ _("Акаунт в Helpdesk / AD") }}</label>
     <select name="user_id"><option value="">—</option>{% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if a.id == emp.user_id }}>{{ a.name }}{{ ' · ' ~ (a.username or a.email) if (a.username or a.email) }}</option>{% endfor %}</select>
     <div class="grid2">

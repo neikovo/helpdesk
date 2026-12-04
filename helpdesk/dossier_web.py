@@ -7,7 +7,10 @@ from types import SimpleNamespace
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
+from .db import iso, now
+
 from . import exports
+from .adsync import ALERTS, RECIPIENTS
 from .dossier import ASSET_FIELDS, ASSET_KINDS, CONDITIONS, EMP_FIELDS, EMP_STATUS, EMPLOYMENT, DossierService, clean_date
 from .tickets import is_staff
 
@@ -56,6 +59,155 @@ def register(app: FastAPI, s, h: SimpleNamespace) -> None:
                 out.append(f"{label}: {old if old not in (None, '') else '—'} → {new if new not in (None, '') else '—'}")
         return "; ".join(out)
 
+    # ---- AD, folders and alert settings (task 48) - before /dossiers/{emp_id} ----------------
+
+    def require_admin(request: Request):
+        u = require(request)
+        if u["role"] != "admin":
+            raise HTTPException(403, h.T(request)("Само за администратори"))
+        return u
+
+    @app.get("/dossiers/ad", response_class=HTMLResponse)
+    def dossiers_ad(request: Request):
+        u = require(request)
+        return h.render(request, "dossier_ad.html", u, st=s.adsync.status(), rep=s.adsync.report(),
+                        conf=s.cfg["adsync"], ldap_server=s.cfg["ldap"].get("server"))
+
+    @app.post("/dossiers/ad/sync")
+    async def dossiers_ad_sync(request: Request):
+        u = require(request)
+        await form_of(request)
+        st = s.adsync.run()
+        h.audit(request, u, "adsync_run", target="AD",
+                details=f"ok users={st.get('users')} changes={st.get('changes')} alerts={st.get('alerts')}"
+                if st["ok"] else f"error: {st.get('error')}")
+        if st["ok"]:
+            h.flash_t(request, "Синхронизацията е готова: {u} акаунта, {c} промени, {a} известия.",
+                      u=st["users"], c=st["changes"], a=st["alerts"])
+        else:
+            h.flash_t(request, "Синхронизацията не успя: {err}", "error", err=st.get("error") or "-")
+        return RedirectResponse("/dossiers/ad", 303)
+
+    @app.get("/dossiers/folders", response_class=HTMLResponse)
+    def dossiers_folders(request: Request):
+        u = require(request)
+        return h.render(request, "dossier_folders.html", u, folders=s.adsync.folders_overview(),
+                        prefix=s.cfg["adsync"].get("share_prefix") or "")
+
+    @app.post("/dossiers/folders/save")
+    async def dossiers_folder_save(request: Request):
+        u = require(request)
+        form = await form_of(request)
+        name = str(form.get("name") or "").strip()[:200]
+        if not name:
+            h.flash(request, "Името на папката е задължително.", "error")
+            return RedirectResponse("/dossiers/folders", 303)
+        vals = [str(form.get(k) or "").strip()[:500] for k in ("path", "owner", "backup", "notes")]
+        s.db.run("INSERT INTO shares (name, path, owner, backup, notes, updated_at) VALUES (?,?,?,?,?,?)"
+                 " ON CONFLICT(name) DO UPDATE SET path=excluded.path, owner=excluded.owner, backup=excluded.backup,"
+                 " notes=excluded.notes, updated_at=excluded.updated_at", (name, *vals, iso(now())))
+        h.audit(request, u, "share_save", target=name, details=" · ".join(v for v in vals if v))
+        h.flash(request, "Записано.")
+        return RedirectResponse("/dossiers/folders", 303)
+
+    @app.post("/dossiers/folders/{share_id}/delete")
+    async def dossiers_folder_delete(request: Request, share_id: int):
+        u = require(request)
+        await form_of(request)
+        row = s.db.one("SELECT * FROM shares WHERE id=?", (share_id,))
+        if row:
+            s.db.run("DELETE FROM shares WHERE id=?", (share_id,))
+            h.audit(request, u, "share_save", target=row["name"], details=h.T(request)("данните на папката са изтрити"))
+        return RedirectResponse("/dossiers/folders", 303)
+
+    @app.get("/dossiers/settings", response_class=HTMLResponse)
+    def dossiers_settings(request: Request):
+        u = require_admin(request)
+        return h.render(request, "dossier_settings.html", u, conf=s.cfg["adsync"], ldap=s.cfg["ldap"],
+                        notify=s.cfg["dossier_notify"], rules=s.adsync.rules(), ALERTS=ALERTS, RECIPIENTS=RECIPIENTS,
+                        has_password=bool(s.cfg["adsync"].get("bind_password")))
+
+    def day_list(text: str, default: list[int]) -> list[int]:
+        out = sorted({int(x) for x in str(text).replace(";", ",").split(",") if x.strip().isdigit()
+                      and 0 < int(x) <= 365}, reverse=True)
+        return out or default
+
+    @app.post("/dossiers/settings/ad")
+    async def dossiers_settings_ad(request: Request):
+        u = require_admin(request)
+        form = await form_of(request)
+        hour = str(form.get("sync_hour") or "6")
+        idle = str(form.get("inactive_days") or "60")
+        vals = {
+            "enabled": bool(form.get("enabled")),
+            "bind_user": str(form.get("bind_user") or "").strip()[:200],
+            "bind_password": str(form.get("bind_password") or ""),
+            "search_base": str(form.get("search_base") or "").strip()[:500],
+            "share_prefix": str(form.get("share_prefix") or "").strip()[:50],
+            "sync_hour": min(23, max(0, int(hour))) if hour.isdigit() else 6,
+            "inactive_days": min(3650, max(1, int(idle))) if idle.isdigit() else 60,
+            "pwd_warn_days": day_list(form.get("pwd_warn_days") or "", [14, 7, 3, 1]),
+            "account_warn_days": day_list(form.get("account_warn_days") or "", [14, 7, 1]),
+        }
+        s.settings.save("adsync", vals)
+        h.audit(request, u, "settings", target="adsync",
+                details=", ".join(f"{k}={v}" for k, v in vals.items() if k != "bind_password"))
+        if form.get("test"):
+            err = s.adsync.test_connection()
+            if err:
+                h.flash_t(request, "Записано, но връзката с AD не успя: {err}", "error", err=err)
+            else:
+                h.flash(request, "Записано. Връзката с AD работи.")
+        else:
+            h.flash(request, "Записано.")
+        return RedirectResponse("/dossiers/settings", 303)
+
+    @app.post("/dossiers/settings/notify")
+    async def dossiers_settings_notify(request: Request):
+        u = require_admin(request)
+        form = await form_of(request)
+        emails = [e.strip() for e in str(form.get("it_emails") or "").replace(";", ",").replace("\n", ",").split(",")
+                  if "@" in e]
+        rules = {k: {r: bool(form.get(f"{k}:{r}")) for r in RECIPIENTS} for k in ALERTS}
+        s.settings.save("dossier_notify", {"it_emails": emails[:50], "rules": rules})
+        h.audit(request, u, "settings", target="dossier_notify",
+                details="it=" + ", ".join(emails) + "; " + "; ".join(
+                    f"{k}:" + "+".join(r for r, on in v.items() if on) for k, v in rules.items()))
+        h.flash(request, "Записано.")
+        return RedirectResponse("/dossiers/settings#notify", 303)
+
+    @app.post("/dossiers/{emp_id}/folders")
+    async def dossier_folder_add(request: Request, emp_id: int):
+        u = require(request)
+        form = await form_of(request)
+        emp = d.employee(emp_id)
+        if not emp:
+            raise HTTPException(404)
+        share = str(form.get("share") or "").strip()[:300]
+        access = "ro" if form.get("access") == "ro" else "rw"
+        if not share:
+            h.flash(request, "Посочете папка.", "error")
+            return RedirectResponse(f"/dossiers/{emp_id}#folders", 303)
+        s.db.run("INSERT INTO employee_shares (employee_id, share, access, notes, by_name, created_at)"
+                 " VALUES (?,?,?,?,?,?)", (emp_id, share, access, str(form.get("notes") or "").strip()[:500],
+                                          u["name"], iso(now())))
+        h.audit(request, u, "folder_access", target=f"{emp['emp_no']} {emp['name']}",
+                details=f"+ {share} ({access.upper()})", employee_id=emp_id)
+        h.flash(request, "Записано.")
+        return RedirectResponse(f"/dossiers/{emp_id}#folders", 303)
+
+    @app.post("/dossiers/{emp_id}/folders/{fid}/delete")
+    async def dossier_folder_delete(request: Request, emp_id: int, fid: int):
+        u = require(request)
+        await form_of(request)
+        row = s.db.one("SELECT * FROM employee_shares WHERE id=? AND employee_id=?", (fid, emp_id))
+        emp = d.employee(emp_id)
+        if row and emp:
+            s.db.run("DELETE FROM employee_shares WHERE id=?", (fid,))
+            h.audit(request, u, "folder_access", target=f"{emp['emp_no']} {emp['name']}",
+                    details=f"− {row['share']} ({row['access'].upper()})", employee_id=emp_id)
+        return RedirectResponse(f"/dossiers/{emp_id}#folders", 303)
+
     # ---- employees -------------------------------------------------------------------------
 
     @app.get("/dossiers", response_class=HTMLResponse)
@@ -70,6 +222,7 @@ def register(app: FastAPI, s, h: SimpleNamespace) -> None:
 
     def employee_page(request, u, emp, status_code=200):
         emp_id = emp.get("id")
+        account = s.adsync.account_for(emp) if emp_id else None
         return h.render(
             request, "dossier.html", u, emp=emp, status_code=status_code,
             managers=[e for e in d.employees() if e["id"] != emp_id and e["status"] != "left"],
@@ -78,6 +231,8 @@ def register(app: FastAPI, s, h: SimpleNamespace) -> None:
             free=d.free_assets() if emp_id else [],
             handovers=d.handovers(emp_id) if emp_id else [],
             history=d.history(emp_id) if emp_id else [],
+            account=account, folders=s.adsync.folder_access(emp, account) if emp_id else [],
+            known_folders=s.adsync.known_folders() if emp_id else [],
             can_delete=bool(emp_id) and d.can_delete_employee(emp_id))
 
     @app.get("/dossiers/new", response_class=HTMLResponse)
@@ -85,7 +240,7 @@ def register(app: FastAPI, s, h: SimpleNamespace) -> None:
         u = require(request)
         emp = {"id": None, "emp_no": d.next_emp_no(), "name": "", "position": "", "department": "",
                "manager_id": None, "location": "", "email": "", "phone": "", "start_date": None, "end_date": None,
-               "status": "active", "employment": "contract", "user_id": None, "notes": ""}
+               "status": "active", "employment": "contract", "user_id": None, "ad_username": "", "notes": ""}
         return employee_page(request, u, emp)
 
     @app.get("/dossiers/{emp_id}", response_class=HTMLResponse)

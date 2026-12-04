@@ -34,6 +34,10 @@ ACTIONS = {
     "asset_issue": N_("зачислена техника"),
     "asset_return": N_("върната техника"),
     "handover_signed": N_("качен подписан протокол"),
+    "ad_change": N_("промяна в AD"),
+    "folder_access": N_("ръчен достъп до папка"),
+    "share_save": N_("записана папка"),
+    "adsync_run": N_("ръчна синхронизация с AD"),
 }
 
 

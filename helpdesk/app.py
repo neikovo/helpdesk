@@ -21,6 +21,7 @@ from . import dossier_web, exports
 from .audit import ACTIONS as AUDIT_ACTIONS
 from .audit import AuditLog
 from .attachments import _defender as defender_path
+from .adsync import ADSync
 from .auth import AuthService
 from .backup import BackupError, BackupService
 from .config import Config, load_config
@@ -74,6 +75,7 @@ class Services:
         self.audit = AuditLog(self.db)
         self.kb = KnowledgeBase(self.db)
         self.dossier = DossierService(cfg, self.db)
+        self.adsync = ADSync(cfg, self.db, self.mailer, self.settings, self.audit)
 
 
 class Redirect(Exception):

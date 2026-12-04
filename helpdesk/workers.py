@@ -45,4 +45,5 @@ class Workers:
                 self._safe("outbox-prune", self.s.mailer.prune)
                 last_close = t
             self._safe("backup", self.s.backup.maybe_run_scheduled)
+            self._safe("adsync", self.s.adsync.maybe_run)  # task 48: once a day, when switched on
             self._stop.wait(15)
