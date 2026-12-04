@@ -185,6 +185,7 @@ def test_settings_page_saves_encrypted_password_and_failed_sync_is_reported(app)
 def test_new_pages_in_english(app):  # noqa: F811
     s = setup(app, [user("ivan", ["GG_Finance", "DL_Share_Broken"], pwd_days=3)])
     s.db.run("UPDATE users SET name='Staff'")
+    s.cfg.raw["records"]["required_docs"] = ["IT rules"]  # the list is data (set by the administrator)
     c = TestClient(app)
     login(c, "admin@firma.bg")
     c.get("/lang/en?next=/")

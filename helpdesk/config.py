@@ -86,7 +86,14 @@ DEFAULTS: dict = {
         "it_emails": [],
         "rules": {},            # event -> {"it": bool, "employee": bool, "manager": bool}
     },
-    "process_templates": {},    # task 49: checklist lines per process kind (empty = built-in list)
+    "process_templates": {},
+    "records": {                # task 50: documents, trainings, reminders
+        "required_docs": ["Правила за ползване на ИТ", "Декларация за поверителност",
+                          "Политика за киберсигурност"],
+        "training_months": 12,
+        "warn_days": [30, 7, 1],
+        "license_warn_days": [30, 7],
+    },    # task 49: checklist lines per process kind (empty = built-in list)
     "notify": {                 # task 27: who gets a mail about a new ticket
         "new_ticket_staff": "all",  # all | high (P1/P2) | none
     },

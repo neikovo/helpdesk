@@ -357,6 +357,46 @@ CREATE TABLE IF NOT EXISTS catalog_items (       -- task 49: what a manager can 
     sort INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS licenses (            -- task 50: software licences / subscriptions
+    id INTEGER PRIMARY KEY,
+    product TEXT NOT NULL,
+    seats INTEGER,                               -- NULL = unlimited / not counted
+    supplier TEXT DEFAULT '',
+    renew_date TEXT,                             -- YYYY-MM-DD
+    price REAL,
+    notes TEXT DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ext_systems (         -- task 50: business systems outside AD
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    owner TEXT DEFAULT '',
+    url TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS employee_records (    -- task 50: licences, accounts, access, documents, trainings, KEP
+    id INTEGER PRIMARY KEY,
+    employee_id INTEGER NOT NULL REFERENCES employees(id),
+    kind TEXT NOT NULL,                          -- license | system | access | document | training | kep
+    ref_id INTEGER,                              -- licenses.id / ext_systems.id
+    name TEXT NOT NULL DEFAULT '',
+    identifier TEXT DEFAULT '',                  -- user name, number, serial
+    role TEXT DEFAULT '',
+    issued TEXT,                                 -- YYYY-MM-DD: given / signed / passed
+    expires TEXT,                                -- YYYY-MM-DD: next training, KEP expiry ...
+    ended TEXT,                                  -- YYYY-MM-DD: released / disabled / returned
+    file TEXT, file_name TEXT,                   -- scan (stored name)
+    notes TEXT DEFAULT '',
+    by_name TEXT DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_records_employee ON employee_records(employee_id);
+
 CREATE TABLE IF NOT EXISTS processed_mail (
     message_id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL

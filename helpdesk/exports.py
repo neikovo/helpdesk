@@ -165,6 +165,30 @@ def dossier_workbook(db, lang: str) -> Workbook:
              f"{h['emp_no']} {h['employee_name']}", h["inv"] or "", h["by_name"],
              _("да") if h["signed_file"] else _("не")] for h in hos],
            [8, 12, 14, 28, 40, 22, 10])
+    # task 50: records, licences, systems outside AD
+    from .records import KINDS as RKINDS
+    ws = wb.create_sheet(_("Записи")[:31])
+    recs = db.all("SELECT r.*, e.emp_no, e.name AS employee_name, l.product, x.name AS system_name"
+                  " FROM employee_records r JOIN employees e ON e.id=r.employee_id"
+                  " LEFT JOIN licenses l ON r.kind='license' AND l.id=r.ref_id"
+                  " LEFT JOIN ext_systems x ON r.kind='system' AND x.id=r.ref_id ORDER BY e.emp_no, r.kind")
+    _sheet(ws, [_("Служител"), _("Вид"), _("Име"), _("Номер / потребител"), _("Роля"), _("От дата"), _("Изтича"),
+                _("Край"), _("Файл"), _("Бележка")],
+           [[f"{r['emp_no']} {r['employee_name']}", _(RKINDS.get(r["kind"], r["kind"])),
+             r["product"] or r["system_name"] or r["name"], r["identifier"], r["role"], _day(r["issued"]),
+             _day(r["expires"]), _day(r["ended"]), _("да") if r["file"] else "", r["notes"]] for r in recs],
+           [28, 18, 30, 18, 16, 12, 12, 12, 8, 30])
+    ws = wb.create_sheet(_("Лицензи")[:31])
+    lics = db.all("SELECT l.*, (SELECT COUNT(*) FROM employee_records r WHERE r.kind='license' AND r.ref_id=l.id"
+                  " AND r.ended IS NULL) AS used FROM licenses l ORDER BY l.product")
+    _sheet(ws, [_("Продукт"), _("Заети"), _("Места"), _("Доставчик"), _("Подновяване"), _("Цена"), _("Активен")],
+           [[x["product"], x["used"], x["seats"], x["supplier"], _day(x["renew_date"]), x["price"],
+             _("да") if x["active"] else _("не")] for x in lics], [34, 8, 8, 20, 12, 10, 8])
+    ws = wb.create_sheet(_("Системи извън AD")[:31])
+    syss = db.all("SELECT x.*, (SELECT COUNT(*) FROM employee_records r WHERE r.kind='system' AND r.ref_id=x.id"
+                  " AND r.ended IS NULL) AS used FROM ext_systems x ORDER BY x.name")
+    _sheet(ws, [_("Система"), _("Акаунти"), _("Отговорник"), _("Адрес"), _("Бележка")],
+           [[x["name"], x["used"], x["owner"], x["url"], x["notes"]] for x in syss], [28, 10, 22, 34, 30])
     for sheet in wb.worksheets:
         for row in sheet.iter_rows(min_row=2):
             for cell in row:

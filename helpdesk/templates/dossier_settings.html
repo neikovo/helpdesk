@@ -41,7 +41,7 @@
       <tbody>
       {% for k, v in ALERTS.items() %}
       <tr><td>{{ _(v[0]) }}</td>
-        {% for r in RECIPIENTS %}<td style="text-align:center"><input type="checkbox" name="{{ k }}:{{ r }}" value="1" {{ 'checked' if rules[k][r] }}></td>{% endfor %}</tr>
+        {% for r in RECIPIENTS %}<td style="text-align:center">{% if r == 'it' or k not in COMPANY_ALERTS %}<input type="checkbox" name="{{ k }}:{{ r }}" value="1" {{ 'checked' if rules[k][r] }}>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}</tr>
       {% endfor %}
       </tbody>
     </table>
@@ -49,5 +49,21 @@
     <p><button class="btn">{{ _("Запази") }}</button></p>
   </form>
 </div>
+</div>
+<div class="panel" id="records" style="max-width:620px">
+  <h2>{{ _("Документи, обучения и срокове") }}</h2>
+  <form method="post" action="/dossiers/settings/records">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ _("Задължителни документи (по един на ред)") }}</label>
+    <textarea name="required_docs" style="min-height:90px">{{ (rec.required_docs or [])|join('
+') }}</textarea>
+    <div class="grid3">
+      <div><label>{{ _("Обучение - валидно (месеца)") }}</label><input type="text" name="training_months" value="{{ rec.training_months }}" inputmode="numeric"></div>
+      <div><label>{{ _("Напомняне за срокове (дни преди)") }}</label><input type="text" name="warn_days" value="{{ rec.warn_days|join(', ') }}"></div>
+      <div><label>{{ _("Напомняне за лицензи (дни преди)") }}</label><input type="text" name="license_warn_days" value="{{ rec.license_warn_days|join(', ') }}"></div>
+    </div>
+    <p class="small muted">{{ _("Получателите на напомнянията се избират в таблицата „Известия по имейл“.") }}</p>
+    <p><button class="btn">{{ _("Запази") }}</button></p>
+  </form>
 </div>
 {% endblock %}

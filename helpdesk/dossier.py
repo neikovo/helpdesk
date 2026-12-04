@@ -34,6 +34,8 @@ ASSET_KINDS = {
     "storage": ("USB", N_("USB флашка / външен диск")),
     "printer": ("PRN", N_("Принтер")),
     "token": ("TOK", N_("Токен / смарт карта")),
+    "key": ("KEY", N_("Ключ")),
+    "card": ("CARD", N_("Карта за вход")),
     "other": ("OTH", N_("Друго")),
 }
 CONDITIONS = {"new": N_("Ново"), "used": N_("Ползвано"), "repair": N_("В ремонт"), "scrapped": N_("Бракувано")}

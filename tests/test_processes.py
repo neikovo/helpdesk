@@ -210,6 +210,7 @@ def test_catalog_and_templates_admin_only_and_english(app):  # noqa: F811
     assert ct.get("/dossiers/catalog").status_code == 403 and ct.get("/processes").status_code == 200
     # English pages
     s.db.run("UPDATE users SET name='Staff'")
+    s.cfg.raw["records"]["required_docs"] = ["IT rules"]  # the list is data (set by the administrator)
     c.get("/lang/en?next=/")
     c.post("/dossiers/catalog/save", data={"kind": "software", "name": "Office", "csrf": tok(c)})
     e = mk_employee(c, name="Ivan", position="Accountant", department="Finance")

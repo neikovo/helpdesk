@@ -5,7 +5,7 @@ import hmac
 import json
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -17,7 +17,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from types import SimpleNamespace
 
-from . import dossier_web, exports, processes_web
+from . import dossier_web, exports, processes_web, records_web
 from .audit import ACTIONS as AUDIT_ACTIONS
 from .audit import AuditLog
 from .attachments import _defender as defender_path
@@ -34,6 +34,9 @@ from .monitor import KINDS as MONITOR_KINDS
 from .processes import KINDS as PROCESS_KINDS
 from .processes import STATES as PROCESS_STATES
 from .processes import ProcessService
+from .records import COMPANY_ALERTS, RECORD_ALERTS
+from .records import KINDS as RECORD_KINDS
+from .records import RecordService
 from .monitor import MonitorRunner, MonitorService
 from .mailer import Mailer
 from .reports import Reports
@@ -79,7 +82,9 @@ class Services:
         self.kb = KnowledgeBase(self.db)
         self.dossier = DossierService(cfg, self.db)
         self.adsync = ADSync(cfg, self.db, self.mailer, self.settings, self.audit)
+        self.records = RecordService(cfg, self.db, self.mailer, self.adsync)
         self.processes = ProcessService(cfg, self.db, self.tickets, self.dossier, self.adsync, self.mailer, self.audit)
+        self.processes.records = self.records
         self.tickets.close_guard = self.processes.open_items
         self.adsync.on_synced = self.processes.refresh_all
 
@@ -170,7 +175,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         is_staff=is_staff, can_dossiers=dossier_web.can_dossiers,
         EMP_STATUS=EMP_STATUS, EMPLOYMENT=EMPLOYMENT, ASSET_KINDS=ASSET_KINDS, CONDITIONS=CONDITIONS, AUDIT_ACTIONS=AUDIT_ACTIONS,
         process_of=lambda tid: s.processes.progress(tid), PROCESS_KINDS=PROCESS_KINDS, PROCESS_STATES=PROCESS_STATES,
+        RECORD_KINDS=RECORD_KINDS, RECORD_ALERTS=RECORD_ALERTS, COMPANY_ALERTS=COMPANY_ALERTS,
     )
+    templates.env.filters["days_left"] = lambda v: (date.fromisoformat(v[:10]) - date.today()).days if v else None
     templates.env.filters["fmt_date"] = lambda v: (f"{v[8:10]}.{v[5:7]}.{v[0:4]}" if v and len(v) >= 10 else "-")
     templates.env.filters["fromjson"] = lambda v: json.loads(v) if v else {}
 
@@ -1448,6 +1455,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
     helpers = SimpleNamespace(render=render, require_user=require_user, csrf=csrf, flash=flash, flash_t=flash_t,
                               audit=audit, T=T, lang_of=lang_of, xlsx_response=xlsx_response)
     processes_web.register(app, s, helpers)  # task 49 - first: /dossiers/catalog before /dossiers/{id}
+    records_web.register(app, s, helpers)  # task 50 - /dossiers/registers, /dossiers/expiring
     dossier_web.register(app, s, helpers)
 
     # ---- desktop agent API -----------------------------------------------------------------

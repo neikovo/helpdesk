@@ -173,6 +173,7 @@ def test_left_employee_warning_and_agent_mismatch(app):  # noqa: F811
 def test_excel_export_and_english(app):  # noqa: F811
     s = app.state.services
     s.db.run("UPDATE users SET name='Staff'")  # names are data - keep them Latin for the language check
+    s.cfg.raw["records"]["required_docs"] = ["IT rules"]  # the list is data (set by the administrator)
     c = TestClient(app)
     login(c, "admin@firma.bg")
     c.get("/lang/en?next=/")  # history entries are written in the language of the person making the change
@@ -181,7 +182,7 @@ def test_excel_export_and_english(app):  # noqa: F811
     c.post(f"/dossiers/{e}/issue", data={"asset": str(lt), "csrf": tok(c)})
     r = c.get("/dossiers?export=xlsx")
     wb = load_workbook(io.BytesIO(r.content))
-    assert wb.sheetnames == ["Employees", "Equipment", "Protocols"]
+    assert wb.sheetnames[:3] == ["Employees", "Equipment", "Protocols"]
     assert wb["Employees"]["B2"].value == "Ivan Ivanov" and "IT-LT-0001" in wb["Employees"]["N2"].value
     assert wb["Equipment"]["A2"].value == "IT-LT-0001"
     # English pages show no Bulgarian interface text

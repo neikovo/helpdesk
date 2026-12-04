@@ -11,6 +11,7 @@ from .db import iso, now
 
 from . import exports
 from .adsync import ALERTS, RECIPIENTS
+from .records import COMPANY_ALERTS, RECORD_ALERTS
 from .dossier import ASSET_FIELDS, ASSET_KINDS, CONDITIONS, EMP_FIELDS, EMP_STATUS, EMPLOYMENT, DossierService, clean_date
 from .tickets import is_staff
 
@@ -124,7 +125,8 @@ def register(app: FastAPI, s, h: SimpleNamespace) -> None:
     def dossiers_settings(request: Request):
         u = require_admin(request)
         return h.render(request, "dossier_settings.html", u, conf=s.cfg["adsync"], ldap=s.cfg["ldap"],
-                        notify=s.cfg["dossier_notify"], rules=s.adsync.rules(), ALERTS=ALERTS, RECIPIENTS=RECIPIENTS,
+                        notify=s.cfg["dossier_notify"], rules={**s.adsync.rules(), **s.records.rules()},
+                        ALERTS={**ALERTS, **RECORD_ALERTS}, RECIPIENTS=RECIPIENTS, rec=s.cfg["records"],
                         has_password=bool(s.cfg["adsync"].get("bind_password")))
 
     def day_list(text: str, default: list[int]) -> list[int]:
@@ -168,7 +170,8 @@ def register(app: FastAPI, s, h: SimpleNamespace) -> None:
         form = await form_of(request)
         emails = [e.strip() for e in str(form.get("it_emails") or "").replace(";", ",").replace("\n", ",").split(",")
                   if "@" in e]
-        rules = {k: {r: bool(form.get(f"{k}:{r}")) for r in RECIPIENTS} for k in ALERTS}
+        rules = {k: {r: bool(form.get(f"{k}:{r}")) and (r == "it" or k not in COMPANY_ALERTS) for r in RECIPIENTS}
+                 for k in {**ALERTS, **RECORD_ALERTS}}
         s.settings.save("dossier_notify", {"it_emails": emails[:50], "rules": rules})
         h.audit(request, u, "settings", target="dossier_notify",
                 details="it=" + ", ".join(emails) + "; " + "; ".join(
@@ -234,6 +237,9 @@ def register(app: FastAPI, s, h: SimpleNamespace) -> None:
             account=account, folders=s.adsync.folder_access(emp, account) if emp_id else [],
             known_folders=s.adsync.known_folders() if emp_id else [],
             procs=s.processes.for_employee(emp_id) if emp_id else [],
+            records=s.records.records(emp_id) if emp_id else [], missing_docs=s.records.missing_docs(emp_id) if emp_id else [],
+            lic_options=s.records.licenses(True), sys_options=s.records.systems(True),
+            required_docs=s.cfg["records"].get("required_docs") or [],
             can_delete=bool(emp_id) and d.can_delete_employee(emp_id))
 
     @app.get("/dossiers/new", response_class=HTMLResponse)

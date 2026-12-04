@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Срокове") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<h1>{{ _("Какво изтича") }}</h1>
+{% include "_dossier_tabs.html" %}
+<form class="filters" method="get">
+  <select name="days" onchange="this.form.submit()">{% for d in (30, 60, 90, 180, 365) %}<option value="{{ d }}" {{ 'selected' if d == days }}>{{ _("следващите {n} дни").format(n=d) }}</option>{% endfor %}</select>
+</form>
+<div class="row" style="align-items:flex-start">
+<div class="grow">
+  <div class="panel">
+    <h2>{{ _("КЕП, обучения, документи") }} <span class="muted small">({{ x.records|length }})</span></h2>
+    {% if x.records %}
+    <table>
+      <thead><tr><th>{{ _("Срок") }}</th><th>{{ _("Служител") }}</th><th>{{ _("Вид") }}</th><th>{{ _("Име") }}</th></tr></thead>
+      <tbody>{% for r in x.records %}
+      <tr><td class="small" style="{{ 'color:var(--bad);font-weight:600' if r.days < 0 else 'color:var(--warn);font-weight:600' if r.days <= 30 }}">{{ r.expires|fmt_date }}<div>{{ _("изтекло") if r.days < 0 else _("след {n} дни").format(n=r.days) }}</div></td>
+        <td><a href="/dossiers/{{ r.employee_id }}#records">{{ r.employee_name }}</a></td>
+        <td class="small">{{ _(RECORD_KINDS[r.kind]) }}</td><td>{{ r.name }}{% if r.identifier %} <span class="small muted">{{ r.identifier }}</span>{% endif %}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+    {% else %}<p class="small" style="color:var(--ok)">✓ {{ _("Няма") }}</p>{% endif %}
+  </div>
+  <div class="panel">
+    <h2>{{ _("Липсващи задължителни документи") }} <span class="muted small">({{ x.missing|length }})</span></h2>
+    {% if x.missing %}<ul class="timeline" style="font-size:13px;color:var(--text)">{% for m in x.missing %}<li><a href="/dossiers/{{ m.emp.id }}#records">{{ m.emp.name }}</a> · <span class="small">{{ m.docs|join(', ') }}</span></li>{% endfor %}</ul>
+    {% else %}<p class="small" style="color:var(--ok)">✓ {{ _("Няма") }}</p>{% endif %}
+  </div>
+</div>
+<div class="side" style="width:400px">
+  <div class="panel">
+    <h2>{{ _("Подновяване на лицензи") }} <span class="muted small">({{ x.licenses|length }})</span></h2>
+    {% if x.licenses %}<ul class="timeline" style="font-size:13px;color:var(--text)">{% for l in x.licenses %}<li><b>{{ l.product }}</b> · {{ l.renew_date|fmt_date }} <span class="small muted">({{ _("изтекло") if l.days < 0 else _("след {n} дни").format(n=l.days) }})</span>{% if l.price is not none %} · {{ '%.2f'|format(l.price) }} €{% endif %}</li>{% endfor %}</ul>
+    {% else %}<p class="small" style="color:var(--ok)">✓ {{ _("Няма") }}</p>{% endif %}
+  </div>
+  <div class="panel">
+    <h2>{{ _("Заети повече места от купените") }}</h2>
+    {% if x.over %}<ul class="timeline" style="font-size:13px;color:var(--text)">{% for l in x.over %}<li><b>{{ l.product }}</b> · <span style="color:var(--bad)">{{ l.used }} / {{ l.seats }}</span></li>{% endfor %}</ul>
+    {% else %}<p class="small" style="color:var(--ok)">✓ {{ _("Няма") }}</p>{% endif %}
+  </div>
+</div>
+</div>
+{% endblock %}

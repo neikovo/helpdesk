@@ -102,6 +102,76 @@
     <p class="small muted">{{ _("Автоматично: от AD групите по конвенцията. Ръчно: за достъп, който не минава през такава група.") }}</p>
   </div>
 
+  <div class="panel" id="records">
+    <h2>{{ _("Лицензи, системи, достъп, документи") }}</h2>
+    {% if missing_docs and emp.status != 'left' %}<div class="warnbox">{{ _("Липсват подписани документи: {list}").format(list=missing_docs|join(', ')) }}</div>{% endif %}
+    {% if records %}
+    <table>
+      <thead><tr><th>{{ _("Вид") }}</th><th>{{ _("Име") }}</th><th>{{ _("Дати") }}</th><th></th></tr></thead>
+      <tbody>
+      {% for r in records %}
+      {% set title = r.license_name if r.kind == 'license' else r.system_name if r.kind == 'system' else r.name %}
+      {% set left = (r.expires|days_left) if r.expires and not r.ended else none %}
+      <tr class="{{ 'muted' if r.ended }}">
+        <td class="small">{{ _(RECORD_KINDS[r.kind]) }}</td>
+        <td><b>{{ title or r.name }}</b>{% if r.identifier %} <span class="small muted">{{ r.identifier }}</span>{% endif %}{% if r.role %} <span class="small muted">· {{ r.role }}</span>{% endif %}
+          {% if r.file %}<div class="small"><a href="/dossiers/{{ emp.id }}/records/{{ r.id }}/file">📎 {{ r.file_name }}</a></div>{% endif %}
+          {% if r.notes %}<div class="small muted">{{ r.notes }}</div>{% endif %}</td>
+        <td class="small">{{ r.issued|fmt_date }}{% if r.expires %} → <span style="{{ 'color:var(--bad);font-weight:600' if left is not none and left < 0 else 'color:var(--warn);font-weight:600' if left is not none and left <= 30 }}">{{ r.expires|fmt_date }}</span>{% endif %}
+          {% if r.ended %}<div>{{ _("край") }}: {{ r.ended|fmt_date }}</div>{% endif %}</td>
+        <td style="white-space:nowrap;text-align:right">
+          {% if not r.ended %}
+          {% if r.kind in ('document', 'training', 'kep') and not r.file %}<form method="post" action="/dossiers/{{ emp.id }}/records/{{ r.id }}/file" enctype="multipart/form-data" style="display:inline-flex;gap:4px;margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" required style="max-width:150px;font-size:11px"><button class="btn small sec">{{ _("Качи") }}</button></form>{% endif %}
+          <form method="post" action="/dossiers/{{ emp.id }}/records/{{ r.id }}/end" style="display:inline;margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small sec" title="{{ _('освободи / спри / отнеми от днес') }}">{{ _("Край") }}</button></form>
+          {% endif %}
+          <form method="post" action="/dossiers/{{ emp.id }}/records/{{ r.id }}/delete" style="display:inline;margin:0" onsubmit="return confirm('{{ _('Да се изтрие ли записът? (само ако е въведен по грешка)') }}')"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small sec" title="{{ _('Изтрий (грешен запис)') }}">✕</button></form>
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted small">{{ _("Няма записи.") }}</p>{% endif %}
+    <details style="margin-top:10px"><summary class="btn small sec" style="display:inline-block">+ {{ _("Добави запис") }}</summary>
+      <div class="grid2" style="margin-top:10px;gap:10px 14px">
+      {% for kind, label in RECORD_KINDS.items() %}
+      <form method="post" action="/dossiers/{{ emp.id }}/records" enctype="multipart/form-data" class="panel" style="margin:0;padding:12px">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ kind }}">
+        <b>{{ _(label) }}</b>
+        {% if kind == 'license' %}
+          <select name="ref_id" required style="margin-top:6px"><option value="">—</option>{% for l in lic_options %}<option value="{{ l.id }}">{{ l.product }} ({{ l.used }}/{{ l.seats if l.seats is not none else '∞' }})</option>{% endfor %}</select>
+          {% if not lic_options %}<div class="small muted"><a href="/dossiers/registers">{{ _("Добавете лиценз в регистъра") }}</a></div>{% endif %}
+        {% elif kind == 'system' %}
+          <select name="ref_id" required style="margin-top:6px"><option value="">—</option>{% for x in sys_options %}<option value="{{ x.id }}">{{ x.name }}</option>{% endfor %}</select>
+          {% if not sys_options %}<div class="small muted"><a href="/dossiers/registers#systems">{{ _("Добавете система в регистъра") }}</a></div>{% endif %}
+          <div class="grid2"><input type="text" name="identifier" placeholder="{{ _('потребителско име') }}" style="margin-top:4px"><input type="text" name="role" placeholder="{{ _('роля / права') }}" style="margin-top:4px"></div>
+        {% elif kind == 'access' %}
+          <input type="text" name="name" required list="accesslist" placeholder="{{ _('напр. Код за аларма, Сървърно помещение') }}" style="margin-top:6px">
+          <input type="text" name="identifier" placeholder="{{ _('номер / код (не пишете самия код)') }}" style="margin-top:4px">
+        {% elif kind == 'document' %}
+          <input type="text" name="name" required list="doclist" placeholder="{{ _('документ') }}" style="margin-top:6px">
+        {% elif kind == 'training' %}
+          <input type="text" name="name" required value="{{ _('Киберсигурност и фишинг') }}" style="margin-top:6px">
+        {% else %}
+          <input type="text" name="name" required list="keplist" placeholder="{{ _('издател') }}" style="margin-top:6px">
+          <input type="text" name="identifier" placeholder="{{ _('сериен номер') }}" style="margin-top:4px">
+        {% endif %}
+        <div class="grid2">
+          <div><label class="small">{{ _("подписан") if kind == 'document' else _("минато на") if kind == 'training' else _("от дата") }}</label><input type="date" name="issued"></div>
+          {% if kind in ('document', 'training', 'kep') %}<div><label class="small">{{ _("изтича") if kind != 'training' else _("следващо до") }}{{ ' *' if kind == 'kep' }}</label><input type="date" name="expires" {{ 'required' if kind == 'kep' }}></div>{% endif %}
+        </div>
+        {% if kind in ('document', 'training', 'kep') %}<input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" style="margin-top:6px;font-size:12px;max-width:100%">{% endif %}
+        <input type="text" name="notes" placeholder="{{ _('бележка') }}" style="margin-top:6px">
+        <button class="btn small" style="margin-top:8px">{{ _("Добави") }}</button>
+      </form>
+      {% endfor %}
+      </div>
+      <datalist id="doclist">{% for d in required_docs %}<option value="{{ d }}">{% endfor %}</datalist>
+      <datalist id="accesslist"><option value="{{ _('Код за аларма') }}"><option value="{{ _('Сървърно помещение') }}"><option value="{{ _('Склад') }}"><option value="{{ _('Паркинг') }}"></datalist>
+      <datalist id="keplist"><option value="B-Trust"><option value="InfoNotary"><option value="Evrotrust"><option value="StampIT"></datalist>
+      <p class="small muted">{{ _("Ключовете и картите за вход се водят като техника (с инвентарен номер) и се дават с протокол.") }}</p>
+    </details>
+  </div>
+
   <div class="panel">
     <h2>{{ _("Зачислена техника") }} ({{ assets|length }})</h2>
     {% if emp.status == 'left' and assets %}<div class="warnbox">⚠ {{ _("Служителят е напуснал, но още има зачислена техника - върнете я с протокол.") }}</div>{% endif %}

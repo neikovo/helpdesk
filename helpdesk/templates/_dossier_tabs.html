@@ -3,6 +3,8 @@
   <a href="/dossiers" class="{{ 'on' if p == '/dossiers' or (p.startswith('/dossiers/') and p.split('/')[2].isdigit()) or p == '/dossiers/new' }}">{{ _("Служители") }}</a>
   <a href="/assets" class="{{ 'on' if p.startswith('/assets') }}">{{ _("Техника") }}</a>
   <a href="/processes" class="{{ 'on' if p.startswith('/processes') }}">{{ _("Процеси") }}</a>
+  <a href="/dossiers/registers" class="{{ 'on' if p == '/dossiers/registers' }}">{{ _("Лицензи и системи") }}</a>
+  <a href="/dossiers/expiring" class="{{ 'on' if p == '/dossiers/expiring' }}">{{ _("Срокове") }}</a>
   <a href="/dossiers/folders" class="{{ 'on' if p == '/dossiers/folders' }}">{{ _("Папки") }}</a>
   <a href="/dossiers/ad" class="{{ 'on' if p == '/dossiers/ad' }}">{{ _("AD проверка") }}</a>
   {% if user.role == 'admin' %}<a href="/dossiers/catalog" class="{{ 'on' if p == '/dossiers/catalog' }}">{{ _("Каталог") }}</a>{% endif %}

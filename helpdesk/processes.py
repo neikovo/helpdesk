@@ -32,7 +32,6 @@ DEFAULT_TEMPLATES = {
         "Teams и споделени кутии",
         "Подготовка на компютъра: BitLocker, обновления, антивирусна",
         "Акаунти в бизнес системите извън AD",
-        "Ключове / карта за достъп",
         "Правила за ползване на ИТ - подписани",
         "Обучение по киберсигурност и включване на MFA",
     ]),
@@ -43,9 +42,7 @@ DEFAULT_TEMPLATES = {
     "offboard": "\n".join([
         "Смяна на паролата, прекъсване на сесиите и MFA устройствата",
         "Пренасочване на пощата и архив на кутията",
-        "Освобождаване на лицензите",
-        "Спиране на акаунтите извън AD и на VPN",
-        "Връщане на ключове и карта за достъп",
+        "Спиране на VPN и отдалечения достъп",
         "Прехвърляне на файловете от личните папки (OneDrive / H:)",
         "Деактивиран акаунт - изтриване след 30-90 дни (напомняне)",
     ]),
@@ -323,6 +320,8 @@ class ProcessService:
             if data.get("files_to"):
                 items.append((f"{_('Прехвърли файловете на')} {data['files_to']}", ""))
             items.append((_("Цялата техника е върната с протокол"), "no_assets"))
+            if getattr(self, "records", None):  # task 50: every open licence / account / access
+                items += self.records.offboard_items(emp_id)
         items += [(t, "") for t in self.template(kind)]
         if kind in ("onboard", "offboard"):
             items.append((_("Подписани приемо-предавателни протоколи (сканирани)"), "signed"))
@@ -398,6 +397,8 @@ class ProcessService:
             return bool(f and (f["access"] == "rw" or right == "ro"))
         if kind == "no_folder":
             return arg.lower() not in folders
+        if kind == "record_ended" and getattr(self, "records", None):
+            return arg.isdigit() and self.records.is_ended(int(arg))
         return False
 
     def refresh(self, pid: int) -> int:

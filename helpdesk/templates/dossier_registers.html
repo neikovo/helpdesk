@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Лицензи и системи") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<h1>{{ _("Лицензи и системи извън AD") }}</h1>
+{% include "_dossier_tabs.html" %}
+<div class="panel" id="licenses" style="padding:0">
+  <h2 style="padding:16px 18px 0">{{ _("Лицензи") }}</h2>
+  <table>
+    <thead><tr><th>{{ _("Продукт") }}</th><th>{{ _("Места") }}</th><th>{{ _("Доставчик") }}</th><th>{{ _("Подновяване") }}</th><th>{{ _("Цена") }} (€)</th><th>{{ _("Бележка") }}</th><th>{{ _("Активен") }}</th><th></th></tr></thead>
+    <tbody>
+    {% for l in licenses %}{% set f = 'lic' ~ l.id %}
+    <tr id="{{ f }}" class="{{ 'muted' if not l.active }}">
+      <td><input form="{{ f }}" type="text" name="product" value="{{ l.product }}" required></td>
+      <td style="white-space:nowrap"><b style="{{ 'color:var(--bad)' if l.seats is not none and l.used > l.seats }}">{{ l.used }}</b> / <input form="{{ f }}" type="text" name="seats" value="{{ l.seats if l.seats is not none else '' }}" placeholder="∞" style="width:56px" inputmode="numeric"></td>
+      <td><input form="{{ f }}" type="text" name="supplier" value="{{ l.supplier }}"></td>
+      <td><input form="{{ f }}" type="date" name="renew_date" value="{{ l.renew_date or '' }}"></td>
+      <td><input form="{{ f }}" type="text" name="price" value="{{ '%.2f'|format(l.price) if l.price is not none else '' }}" style="width:90px" inputmode="decimal"></td>
+      <td><input form="{{ f }}" type="text" name="notes" value="{{ l.notes }}"></td>
+      <td style="text-align:center"><input form="{{ f }}" type="checkbox" name="active" value="1" {{ 'checked' if l.active }}></td>
+      <td><button form="{{ f }}" class="btn small sec">{{ _("Запази") }}</button></td>
+    </tr>
+    {% endfor %}
+    <tr>
+      <td><input form="licnew" type="text" name="product" required placeholder="{{ _('напр. Microsoft 365 Business Standard') }}"></td>
+      <td><input form="licnew" type="text" name="seats" placeholder="∞" style="width:56px" inputmode="numeric"></td>
+      <td><input form="licnew" type="text" name="supplier"></td>
+      <td><input form="licnew" type="date" name="renew_date"></td>
+      <td><input form="licnew" type="text" name="price" style="width:90px" inputmode="decimal"></td>
+      <td><input form="licnew" type="text" name="notes"></td>
+      <td></td>
+      <td><button form="licnew" class="btn small">+ {{ _("Добави") }}</button></td>
+    </tr>
+    </tbody>
+  </table>
+  {% for l in licenses %}<form id="lic{{ l.id }}" method="post" action="/dossiers/licenses/save"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ l.id }}"></form>{% endfor %}
+  <form id="licnew" method="post" action="/dossiers/licenses/save"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+</div>
+
+<div class="panel" id="systems" style="padding:0">
+  <h2 style="padding:16px 18px 0">{{ _("Системи извън AD") }}</h2>
+  <p class="small muted" style="padding:0 18px">{{ _("ERP, счетоводство, CRM, ТРЗ, банкиране, портали на НАП/НОИ, сайтове на доставчици - акаунтите в тях се водят в досието и при напускане стават точки в чеклистата.") }}</p>
+  <table>
+    <thead><tr><th>{{ _("Система") }}</th><th>{{ _("Акаунти") }}</th><th>{{ _("Отговорник") }}</th><th>{{ _("Адрес") }}</th><th>{{ _("Бележка") }}</th><th>{{ _("Активна") }}</th><th></th></tr></thead>
+    <tbody>
+    {% for x in systems %}{% set f = 'sys' ~ x.id %}
+    <tr class="{{ 'muted' if not x.active }}">
+      <td><input form="{{ f }}" type="text" name="name" value="{{ x.name }}" required></td>
+      <td>{{ x.used }}</td>
+      <td><input form="{{ f }}" type="text" name="owner" value="{{ x.owner }}"></td>
+      <td><input form="{{ f }}" type="text" name="url" value="{{ x.url }}"></td>
+      <td><input form="{{ f }}" type="text" name="notes" value="{{ x.notes }}"></td>
+      <td style="text-align:center"><input form="{{ f }}" type="checkbox" name="active" value="1" {{ 'checked' if x.active }}></td>
+      <td><button form="{{ f }}" class="btn small sec">{{ _("Запази") }}</button></td>
+    </tr>
+    {% endfor %}
+    <tr>
+      <td><input form="sysnew" type="text" name="name" required placeholder="{{ _('напр. ERP') }}"></td><td></td>
+      <td><input form="sysnew" type="text" name="owner"></td>
+      <td><input form="sysnew" type="text" name="url"></td>
+      <td><input form="sysnew" type="text" name="notes"></td><td></td>
+      <td><button form="sysnew" class="btn small">+ {{ _("Добави") }}</button></td>
+    </tr>
+    </tbody>
+  </table>
+  {% for x in systems %}<form id="sys{{ x.id }}" method="post" action="/dossiers/ext-systems/save"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ x.id }}"></form>{% endfor %}
+  <form id="sysnew" method="post" action="/dossiers/ext-systems/save"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+</div>
+{% endblock %}
