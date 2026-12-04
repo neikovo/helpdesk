@@ -17,17 +17,14 @@
       {% if g.member %}<label class="small" style="font-weight:400;margin:0"><input type="checkbox" name="d{{ g.member.id }}" value="not_mine"> {{ _("не е в моя екип") }}</label>{% endif %}
     </div>
     {% if g.lines %}
-    <table style="margin-top:8px">
-      <tbody>{% for ln in g.lines %}
-      <tr>
-        <td class="small muted" style="width:110px">{{ _(LINE_KINDS[ln.kind]) }}{% if ln.privileged %} <span class="badge st-in_progress">{{ _("привилегирован") }}</span>{% endif %}</td>
-        <td>{{ ln.label }}</td>
-        <td style="white-space:nowrap"><label style="display:inline;font-weight:400;margin-right:10px"><input type="radio" name="d{{ ln.id }}" value="keep" checked> {{ _("Потвърждавам") }}</label>
-          <label style="display:inline;font-weight:400;color:var(--bad)"><input type="radio" name="d{{ ln.id }}" value="remove"> {{ _("Да се махне") }}</label></td>
-        <td><input type="text" name="n{{ ln.id }}" placeholder="{{ _('бележка') }}" maxlength="500" style="padding:4px 6px;font-size:12px"></td>
-      </tr>
-      {% endfor %}</tbody>
-    </table>
+    <div style="margin-top:8px">{% for ln in g.lines %}
+      <div class="rvline">
+        <div class="what"><span class="small muted">{{ _(LINE_KINDS[ln.kind]) }}</span>{% if ln.privileged %} <span class="badge st-in_progress">{{ _("привилегирован") }}</span>{% endif %}<br>{{ ln.label }}</div>
+        <div class="pick"><label><input type="radio" name="d{{ ln.id }}" value="keep" checked> {{ _("Потвърждавам") }}</label>
+          <label style="color:var(--bad)"><input type="radio" name="d{{ ln.id }}" value="remove"> {{ _("Да се махне") }}</label></div>
+        <input class="note" type="text" name="n{{ ln.id }}" placeholder="{{ _('бележка') }}" maxlength="500">
+      </div>
+    {% endfor %}</div>
     {% else %}<p class="small muted">{{ _("Няма записан специален достъп.") }}</p>{% endif %}
   </div>
   {% endfor %}
