@@ -237,6 +237,8 @@ class ADSync:
             return st
         changes = self.apply(data)
         sent = self.check_alerts()
+        if getattr(self, "on_synced", None):
+            self.on_synced()  # task 49: tick checklist items that AD now confirms
         st = {"ts": iso(started), "ok": True, "last_ok": iso(started), "users": len(data["users"]),
               "groups": len(data["groups"]), "changes": changes, "alerts": sent}
         self._set_status(st)

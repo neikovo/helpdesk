@@ -8,6 +8,8 @@
   <span class="pr pr-{{ t.priority }}">{{ t.priority }} · {{ sla_name(t.priority) }}</span>
   <span class="muted small">{{ cat(t.category) }} · {{ _(SOURCES[t.source]) }} · {{ _("създадена") }} {{ fmt_dt(t.created_at) }}</span>
 </div>
+{% set proc = process_of(t.id) if is_staff(user) and can_dossiers(user) else none %}
+{% if proc %}<div class="flash" style="background:#eef4ff;border-color:#c9daf6;color:var(--text)">{{ _(PROCESS_KINDS[proc.kind]) }} · {{ _("чеклиста") }} {{ proc.closed }}/{{ proc.total }}{% if proc.status == 'request' %} · {{ _("чака формата на ръководителя") }}{% endif %} · <a href="/processes/{{ proc.id }}"><b>{{ _("Отвори процеса") }}</b></a>{% if proc.closed < proc.total or proc.status == 'request' %}<span class="small muted"> - {{ _("заявката се решава след завършване на чеклистата") }}</span>{% endif %}</div>{% endif %}
 {% if merged_into %}<div class="flash">{{ _("Тази заявка е обединена с") }} <a href="/tickets/{{ merged_into.id }}"><b>{{ merged_into.number }}</b></a>{% if not is_staff(user) and merged_into.requester_id != user.id %} {{ _("(отговорите по имейл отиват там)") }}{% endif %}.</div>{% endif %}
 {% if merged_from %}<div class="flash">{{ _("В тази заявка са обединени: {list}").format(list=', '.join(merged_from)) }}</div>{% endif %}
 

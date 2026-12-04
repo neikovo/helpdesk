@@ -17,7 +17,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from types import SimpleNamespace
 
-from . import dossier_web, exports
+from . import dossier_web, exports, processes_web
 from .audit import ACTIONS as AUDIT_ACTIONS
 from .audit import AuditLog
 from .attachments import _defender as defender_path
@@ -31,6 +31,9 @@ from .i18n import LANGS, N_, category_label, fmt_hours, gettext, human_span, nor
 from .kb import KnowledgeBase
 from .mail_intake import MailIntake
 from .monitor import KINDS as MONITOR_KINDS
+from .processes import KINDS as PROCESS_KINDS
+from .processes import STATES as PROCESS_STATES
+from .processes import ProcessService
 from .monitor import MonitorRunner, MonitorService
 from .mailer import Mailer
 from .reports import Reports
@@ -76,6 +79,9 @@ class Services:
         self.kb = KnowledgeBase(self.db)
         self.dossier = DossierService(cfg, self.db)
         self.adsync = ADSync(cfg, self.db, self.mailer, self.settings, self.audit)
+        self.processes = ProcessService(cfg, self.db, self.tickets, self.dossier, self.adsync, self.mailer, self.audit)
+        self.tickets.close_guard = self.processes.open_items
+        self.adsync.on_synced = self.processes.refresh_all
 
 
 class Redirect(Exception):
@@ -163,6 +169,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         static_v=int((HERE / "static" / "style.css").stat().st_mtime), LANGS=LANGS, cfg=cfg, fmt_dt=fmt_dt,
         is_staff=is_staff, can_dossiers=dossier_web.can_dossiers,
         EMP_STATUS=EMP_STATUS, EMPLOYMENT=EMPLOYMENT, ASSET_KINDS=ASSET_KINDS, CONDITIONS=CONDITIONS, AUDIT_ACTIONS=AUDIT_ACTIONS,
+        process_of=lambda tid: s.processes.progress(tid), PROCESS_KINDS=PROCESS_KINDS, PROCESS_STATES=PROCESS_STATES,
     )
     templates.env.filters["fmt_date"] = lambda v: (f"{v[8:10]}.{v[5:7]}.{v[0:4]}" if v and len(v) >= 10 else "-")
     templates.env.filters["fromjson"] = lambda v: json.loads(v) if v else {}
@@ -588,7 +595,8 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         if refused:
             flash_refused(request, refused)
         if new_status:
-            s.tickets.change_status(ticket_id, u, new_status)
+            if not s.tickets.change_status(ticket_id, u, new_status) and                     new_status in ("resolved", "closed") and s.processes.open_items(ticket_id):
+                flash(request, "Чеклистата на процеса не е завършена - заявката не може да се реши.", "error")
         return RedirectResponse(f"/tickets/{ticket_id}", 303)
 
     @app.post("/tickets/{ticket_id}/update")
@@ -614,7 +622,8 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         if category:
             s.tickets.set_category(ticket_id, u, category)
         if status:
-            s.tickets.change_status(ticket_id, u, status, changes=changes)
+            if not s.tickets.change_status(ticket_id, u, status, changes=changes) and                     status in ("resolved", "closed") and s.processes.open_items(ticket_id):
+                flash(request, "Чеклистата на процеса не е завършена - заявката не може да се реши.", "error")
         s.tickets._notify_requester(ticket_id, u, changes)
         return RedirectResponse(f"/tickets/{ticket_id}", 303)
 
@@ -1436,9 +1445,10 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
 
     # ---- employee dossier (task 47) - pages in dossier_web.py --------------------------------
 
-    dossier_web.register(app, s, SimpleNamespace(
-        render=render, require_user=require_user, csrf=csrf, flash=flash, flash_t=flash_t, audit=audit, T=T,
-        lang_of=lang_of, xlsx_response=xlsx_response))
+    helpers = SimpleNamespace(render=render, require_user=require_user, csrf=csrf, flash=flash, flash_t=flash_t,
+                              audit=audit, T=T, lang_of=lang_of, xlsx_response=xlsx_response)
+    processes_web.register(app, s, helpers)  # task 49 - first: /dossiers/catalog before /dossiers/{id}
+    dossier_web.register(app, s, helpers)
 
     # ---- desktop agent API -----------------------------------------------------------------
 

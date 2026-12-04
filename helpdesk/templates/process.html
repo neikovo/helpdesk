@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}{{ _(KINDS[pr.kind]) }}: {{ pr.employee_name }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<div class="small muted"><a href="/processes">← {{ _("Процеси") }}</a> · <a href="/dossiers/{{ pr.employee_id }}">{{ _("Досие") }}: {{ pr.employee_name }}</a></div>
+{% set closed = items|selectattr('state', 'ne', 'open')|list|length %}
+<h1>{{ _(KINDS[pr.kind]) }}: {{ pr.employee_name }} <span class="small muted">№ {{ pr.id }}</span>
+  <span class="badge {{ 'st-waiting' if pr.status == 'request' else 'st-in_progress' if pr.status == 'open' else 'st-resolved' if pr.status == 'done' else 'st-closed' }}">{{ _(STATES[pr.status]) }}</span></h1>
+<div class="row">
+<div class="grow">
+  {% if pr.status == 'request' %}
+  <div class="panel">
+    <h2>{{ _("Чака формата на ръководителя") }}</h2>
+    <p class="small">{% if pr.manager_email %}{{ _("Линкът е изпратен на {name} ({mail}).").format(name=pr.manager_name, mail=pr.manager_email) }}{% else %}{{ _("Ръководителят няма имейл в досието.") }}{% endif %}</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      {% if pr.manager_email %}<form method="post" action="/processes/{{ pr.id }}/send" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sec">✉ {{ _("Изпрати нов линк") }}</button></form>{% endif %}
+      <a class="btn" href="/processes/{{ pr.id }}/form">{{ _("Попълни вместо ръководителя") }}</a>
+    </div>
+  </div>
+  {% else %}
+  <div class="panel">
+    <h2>{{ _("Чеклиста") }} <span class="muted small">{{ closed }}/{{ items|length }}</span></h2>
+    <table>
+      <tbody>
+      {% for it in items %}
+      <tr id="i{{ it.id }}">
+        <td style="width:28px;font-size:18px">{% if it.state == 'done' %}<span style="color:var(--ok)">✓</span>{% elif it.state == 'na' %}<span class="muted">–</span>{% else %}<span class="muted">○</span>{% endif %}</td>
+        <td><span style="{{ 'text-decoration:line-through;color:var(--muted)' if it.state == 'na' }}">{{ it.text }}</span>
+          {% if it.auto %}<span class="badge st-open" title="{{ _('Отбелязва се автоматично, когато досието или AD го потвърдят') }}">{{ _("авт.") }}</span>{% endif %}
+          {% if it.state != 'open' %}<div class="small muted">{{ it.done_by }} · {{ fmt_dt(it.done_at) }}{% if it.note %} · {{ it.note }}{% endif %}</div>{% endif %}</td>
+        <td style="white-space:nowrap;text-align:right">
+          {% if pr.status == 'open' %}
+            {% if it.state == 'open' %}
+            <form method="post" action="/processes/{{ pr.id }}/items/{{ it.id }}" style="display:inline-flex;gap:4px;margin:0">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="text" name="note" placeholder="{{ _('бележка') }}" style="width:130px;padding:4px 6px;font-size:12px">
+              <button class="btn small" name="state" value="done">✓ {{ _("Готово") }}</button>
+              <button class="btn small sec" name="state" value="na" title="{{ _('Не се отнася - напишете причина в бележката') }}">{{ _("Не се отнася") }}</button>
+            </form>
+            {% else %}
+            <form method="post" action="/processes/{{ pr.id }}/items/{{ it.id }}" style="margin:0"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small sec" name="state" value="open" title="{{ _('Върни като неизпълнена') }}">↺</button></form>
+            {% endif %}
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if pr.status == 'open' and closed == items|length %}<div class="flash" style="margin:12px 0 0">✓ {{ _("Всички точки са изпълнени - маркирайте заявката като решена.") }}</div>{% endif %}
+    <p class="small muted">{{ _("„авт.“ - отбелязва се сама, когато досието (техника, протоколи) или синхронизацията с AD го потвърдят. Може да се отбележи и ръчно.") }}</p>
+  </div>
+  {% endif %}
+</div>
+<div class="side">
+  <div class="panel">
+    <dl class="kv">
+      <dt>{{ _("Служител") }}</dt><dd><a href="/dossiers/{{ pr.employee_id }}">{{ pr.emp_no }} {{ pr.employee_name }}</a></dd>
+      <dt>{{ _("Дата") }}</dt><dd>{{ pr.due_date|fmt_date }}</dd>
+      <dt>{{ _("Ръководител") }}</dt><dd>{{ pr.manager_name or '—' }}</dd>
+      <dt>{{ _("Заявка") }}</dt><dd>{% if ticket %}<a href="/tickets/{{ ticket.id }}">{{ ticket.number }}</a> · {{ _(STATUS_LABELS[ticket.status]) }}{% else %}—{% endif %}</dd>
+      <dt>{{ _("Започнат") }}</dt><dd>{{ fmt_dt(pr.created_at) }}</dd>
+    </dl>
+  </div>
+  {% if summary %}<div class="panel"><h2>{{ _("Форма на ръководителя") }}</h2><div class="body small">{{ summary }}</div></div>{% endif %}
+  {% if pr.status in ('request', 'open') %}
+  <div class="panel">
+    <form method="post" action="/processes/{{ pr.id }}/cancel" onsubmit="return confirm('{{ _('Да се откаже ли процесът?') }}')">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label style="margin-top:0">{{ _("Откажи процеса") }}</label>
+      <input type="text" name="reason" placeholder="{{ _('причина') }}" required maxlength="500">
+      <p style="margin-bottom:0"><button class="btn small sec">{{ _("Откажи") }}</button></p>
+    </form>
+  </div>
+  {% endif %}
+</div>
+</div>
+{% endblock %}

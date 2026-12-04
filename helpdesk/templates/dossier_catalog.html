@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Каталог и чеклисти") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% macro list(kind, rows, title, hint) %}
+<div class="panel" id="{{ kind }}">
+  <h2>{{ title }}</h2>
+  <p class="small muted" style="margin-top:-6px">{{ hint }}</p>
+  {% if rows %}
+  <table>
+    <thead><tr><th>{{ _("Име") }}</th>{% if kind == 'access' %}<th>{{ _("AD група") }}</th>{% endif %}<th>{{ _("Бележка") }}</th><th>{{ _("Активна") }}</th><th></th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+    {% set fid = 'cat' ~ r.id %}
+    <tr class="{{ 'muted' if not r.active }}">
+      <td><input form="{{ fid }}" type="text" name="name" value="{{ r.name }}" required></td>
+      {% if kind == 'access' %}<td><input form="{{ fid }}" type="text" name="ad_group" value="{{ r.ad_group }}" placeholder="VPN_Users"></td>{% endif %}
+      <td><input form="{{ fid }}" type="text" name="notes" value="{{ r.notes }}"></td>
+      <td style="text-align:center"><input form="{{ fid }}" type="checkbox" name="active" value="1" {{ 'checked' if r.active }}></td>
+      <td><button form="{{ fid }}" class="btn small sec">{{ _("Запази") }}</button></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% for r in rows %}<form id="cat{{ r.id }}" method="post" action="/dossiers/catalog/save"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}"><input type="hidden" name="kind" value="{{ kind }}"></form>{% endfor %}
+  {% endif %}
+  <form method="post" action="/dossiers/catalog/save" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:10px">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="{{ kind }}">
+    <div style="flex:2;min-width:180px"><label>{{ _("Ново") }}</label><input type="text" name="name" required></div>
+    {% if kind == 'access' %}<div style="flex:1;min-width:140px"><label>{{ _("AD група") }}</label><input type="text" name="ad_group"></div>{% endif %}
+    <div style="flex:2;min-width:160px"><label>{{ _("Бележка") }}</label><input type="text" name="notes"></div>
+    <button class="btn sec">+ {{ _("Добави") }}</button>
+  </form>
+</div>
+{% endmacro %}
+{% block content %}
+<h1>{{ _("Каталог и чеклисти") }}</h1>
+{% include "_dossier_tabs.html" %}
+<div class="row">
+<div class="grow">
+  {{ list('access', access, _("Достъп за формата на ръководителя"), _("С AD група точката в чеклистата се отбелязва сама, щом AD покаже членството. Папките идват автоматично от групите и регистъра.")) }}
+  {{ list('software', software, _("Софтуер за формата на ръководителя"), _("Програмите, от които ръководителят избира какво да се инсталира.")) }}
+  {% if not access and not software %}
+  <form method="post" action="/dossiers/catalog/samples"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn sec">{{ _("Добави примерен каталог") }}</button></form>
+  {% endif %}
+</div>
+<div class="side panel" id="templates" style="width:420px">
+  <h2>{{ _("Шаблони на чеклистите") }}</h2>
+  <p class="small muted">{{ _("По една точка на ред. Към тях системата добавя сама точките от формата (оборудване, достъп, софтуер) и автоматичните проверки (AD акаунт, техника, протоколи).") }}</p>
+  <form method="post" action="/dossiers/catalog/templates">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for k, l in KINDS.items() %}
+    <label>{{ _(l) }}</label>
+    <textarea name="{{ k }}" style="min-height:130px;font-size:13px">{{ templates[k] }}</textarea>
+    <label style="font-weight:400;margin-top:2px" class="small"><input type="checkbox" name="reset_{{ k }}" value="1"> {{ _("върни стандартния списък") }}</label>
+    {% endfor %}
+    <p><button class="btn">{{ _("Запази") }}</button></p>
+  </form>
+</div>
+</div>
+{% endblock %}

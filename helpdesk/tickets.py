@@ -55,6 +55,7 @@ class TicketService:
         self.db = db
         self.mailer = mailer
         self.policy = AttachmentPolicy(cfg)
+        self.close_guard = None  # task 49: ticket id -> open checklist items (set by the app)
 
     # ---- helpers ---------------------------------------------------------------------------
 
@@ -291,6 +292,9 @@ class TicketService:
         """notify=True mails the requester now; or pass a `changes` list to collect it into one mail."""
         t = self.get(ticket_id)
         if not t or status not in STATUSES or status == t["status"]:
+            return False
+        # task 49: an onboarding / offboarding ticket is not resolved while its checklist has open items
+        if status in ("resolved", "closed") and self.close_guard and self.close_guard(ticket_id):
             return False
         if actor is not None and not is_staff(actor):  # actor None = system (auto-close)
             # Requesters may only close a resolved ticket or reopen one.

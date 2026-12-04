@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<div class="panel" style="max-width:600px;margin:40px auto;text-align:center">
+  {% if expired %}
+  <h1>{{ _("Линкът не е валиден") }}</h1>
+  <p class="muted">{{ _("Формата вече е попълнена или линкът е изтекъл. Ако трябва да промените нещо, свържете се с ИТ отдела.") }}</p>
+  {% else %}
+  <h1>✓ {{ _("Благодарим!") }}</h1>
+  <p>{{ _("Формата за {name} е изпратена. ИТ ще подготви всичко по нея.").format(name=pr.employee_name) }}</p>
+  {% endif %}
+</div>
+{% endblock %}

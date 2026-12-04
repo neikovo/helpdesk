@@ -233,6 +233,7 @@ def register(app: FastAPI, s, h: SimpleNamespace) -> None:
             history=d.history(emp_id) if emp_id else [],
             account=account, folders=s.adsync.folder_access(emp, account) if emp_id else [],
             known_folders=s.adsync.known_folders() if emp_id else [],
+            procs=s.processes.for_employee(emp_id) if emp_id else [],
             can_delete=bool(emp_id) and d.can_delete_employee(emp_id))
 
     @app.get("/dossiers/new", response_class=HTMLResponse)

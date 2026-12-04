@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Процеси") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<h1>{{ _("Постъпване, промяна, напускане") }}</h1>
+{% include "_dossier_tabs.html" %}
+<div class="panel" style="padding:0">
+{% if rows %}
+<table>
+  <thead><tr><th>№</th><th>{{ _("Вид") }}</th><th>{{ _("Служител") }}</th><th>{{ _("Дата") }}</th><th>{{ _("Състояние") }}</th><th>{{ _("Чеклиста") }}</th></tr></thead>
+  <tbody>
+  {% for p in rows %}
+  <tr>
+    <td><a href="/processes/{{ p.id }}">{{ p.id }}</a></td>
+    <td>{{ _(KINDS[p.kind]) }}</td>
+    <td><a href="/dossiers/{{ p.employee_id }}">{{ p.employee_name }}</a> <span class="small muted">{{ p.emp_no }}</span></td>
+    <td class="small">{{ p.due_date|fmt_date }}</td>
+    <td><span class="badge {{ 'st-waiting' if p.status == 'request' else 'st-in_progress' }}">{{ _(STATES[p.status]) }}</span></td>
+    <td class="small">{% if p.total %}{{ p.closed }}/{{ p.total }}{% else %}—{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">{{ _("Няма активни процеси. Започнете постъпване, промяна или напускане от досието на служителя.") }}</div>
+{% endif %}
+</div>
+{% endblock %}

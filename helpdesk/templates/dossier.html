@@ -20,6 +20,26 @@
     </dl>
   </div>
 
+  <div class="panel" id="processes">
+    <h2>{{ _("Постъпване, промяна, напускане") }}</h2>
+    {% if procs %}
+    <ul class="timeline" style="font-size:13px;color:var(--text);margin-bottom:10px">
+      {% for pr in procs %}<li><a href="/processes/{{ pr.id }}"><b>{{ _(PROCESS_KINDS[pr.kind]) }}</b> № {{ pr.id }}</a> · {{ pr.due_date|fmt_date }}
+        · <span class="badge {{ 'st-waiting' if pr.status == 'request' else 'st-in_progress' if pr.status == 'open' else 'st-resolved' if pr.status == 'done' else 'st-closed' }}">{{ _(PROCESS_STATES[pr.status]) }}</span>
+        {% if pr.total %}<span class="small muted">{{ pr.closed }}/{{ pr.total }}</span>{% endif %}</li>{% endfor %}
+    </ul>
+    {% endif %}
+    <form method="post" action="/dossiers/{{ emp.id }}/process" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div><label>{{ _("Процес") }}</label><select name="kind" style="width:auto">{% for k, l in PROCESS_KINDS.items() %}<option value="{{ k }}" {{ 'selected' if (k == 'onboard' and not procs) }}>{{ _(l) }}</option>{% endfor %}</select></div>
+      <div><label>{{ _("Дата") }}</label><input type="date" name="due_date" value="{{ emp.start_date or '' if not procs else '' }}" style="width:auto"></div>
+      <div><label>{{ _("Формата попълва") }}</label><select name="manager_id" style="width:auto">{% for m in managers %}<option value="{{ m.id }}" {{ 'selected' if m.id == emp.manager_id }}>{{ m.name }}</option>{% endfor %}<option value="" {{ 'selected' if not emp.manager_id }}>—</option></select></div>
+      <label style="font-weight:400"><input type="checkbox" name="send" value="1" checked> {{ _("изпрати линк по имейл") }}</label>
+      <button class="btn sec">{{ _("Започни") }}</button>
+    </form>
+    <p class="small muted">{{ _("Ръководителят получава линк към онлайн форма (без вход): оборудване, достъп, софтуер. Без имейл - попълвате формата вие.") }}</p>
+  </div>
+
   <div class="panel" id="ad">
     <h2>{{ _("AD акаунт") }}</h2>
     {% if not account %}

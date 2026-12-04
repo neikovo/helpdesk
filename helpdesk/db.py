@@ -315,6 +315,48 @@ CREATE TABLE IF NOT EXISTS dossier_alerts (      -- task 48: alerts already mail
     sent_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS processes (           -- task 49: onboarding / change / offboarding
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,                          -- onboard | change | offboard
+    employee_id INTEGER NOT NULL REFERENCES employees(id),
+    ticket_id INTEGER REFERENCES tickets(id),
+    status TEXT NOT NULL DEFAULT 'request',      -- request (waiting for the manager's form) | open | done | cancelled
+    manager_id INTEGER REFERENCES employees(id), -- who fills in / approves the form
+    due_date TEXT,                               -- start date / date of the change / last working day
+    form_json TEXT NOT NULL DEFAULT '{}',        -- the manager's answers
+    token_hash TEXT,                             -- link of the manager's form (only while it is open)
+    token_expires TEXT,
+    reminded_at TEXT,
+    submitted_by TEXT DEFAULT '',
+    submitted_at TEXT,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_processes_ticket ON processes(ticket_id);
+
+CREATE TABLE IF NOT EXISTS process_items (       -- task 49: checklist
+    id INTEGER PRIMARY KEY,
+    process_id INTEGER NOT NULL REFERENCES processes(id),
+    sort INTEGER NOT NULL DEFAULT 0,
+    text TEXT NOT NULL,
+    auto TEXT NOT NULL DEFAULT '',               -- rule ticked by the system ('' = by hand), see processes.py
+    state TEXT NOT NULL DEFAULT 'open',          -- open | done | na
+    note TEXT DEFAULT '',
+    done_by TEXT DEFAULT '',
+    done_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS catalog_items (       -- task 49: what a manager can ask for
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,                          -- access | software
+    name TEXT NOT NULL,
+    ad_group TEXT DEFAULT '',                    -- access: AD group that gives it (ticked when AD shows it)
+    notes TEXT DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS processed_mail (
     message_id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL

@@ -86,6 +86,7 @@ DEFAULTS: dict = {
         "it_emails": [],
         "rules": {},            # event -> {"it": bool, "employee": bool, "manager": bool}
     },
+    "process_templates": {},    # task 49: checklist lines per process kind (empty = built-in list)
     "notify": {                 # task 27: who gets a mail about a new ticket
         "new_ticket_staff": "all",  # all | high (P1/P2) | none
     },
