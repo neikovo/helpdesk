@@ -27,6 +27,13 @@ ACTIONS = {
     "system_save": N_("записана система за наблюдение"),
     "system_delete": N_("изтрита система за наблюдение"),
     "kb_delete": N_("изтрита статия от базата знания"),
+    "employee_save": N_("записано досие на служител"),
+    "employee_delete": N_("изтрито досие на служител"),
+    "asset_save": N_("записана техника"),
+    "asset_delete": N_("изтрита техника"),
+    "asset_issue": N_("зачислена техника"),
+    "asset_return": N_("върната техника"),
+    "handover_signed": N_("качен подписан протокол"),
 }
 
 
@@ -34,11 +41,14 @@ class AuditLog:
     def __init__(self, db: Database):
         self.db = db
 
-    def add(self, actor, action: str, target: str = "", details: str = "", ip: str = "") -> None:
+    def add(self, actor, action: str, target: str = "", details: str = "", ip: str = "",
+            employee_id: int | None = None) -> None:
         self.db.run(
-            "INSERT INTO audit_log (ts, actor_id, actor_name, action, target, details, ip) VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO audit_log (ts, actor_id, actor_name, action, target, details, ip, employee_id)"
+            " VALUES (?,?,?,?,?,?,?,?)",
             (iso(now()), actor["id"] if actor else None,
-             (actor["name"] if actor else "")[:200], action, str(target)[:300], str(details)[:2000], ip[:64]))
+             (actor["name"] if actor else "")[:200], action, str(target)[:300], str(details)[:2000], ip[:64],
+             employee_id))
 
     def search(self, *, actor_id: int | None = None, action: str = "", q: str = "", date_from=None, date_to=None,
                limit: int = 500):

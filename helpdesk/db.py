@@ -208,6 +208,68 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS employees (           -- task 47: employee dossier (IT data only, no personal ID/pay)
+    id INTEGER PRIMARY KEY,
+    emp_no TEXT NOT NULL UNIQUE COLLATE NOCASE,  -- EMP-0001
+    name TEXT NOT NULL,
+    position TEXT DEFAULT '',
+    department TEXT DEFAULT '',
+    manager_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+    location TEXT DEFAULT '',
+    email TEXT DEFAULT '',
+    phone TEXT DEFAULT '',
+    start_date TEXT,                             -- YYYY-MM-DD (local date)
+    end_date TEXT,
+    status TEXT NOT NULL DEFAULT 'active',       -- active | leave | left
+    employment TEXT NOT NULL DEFAULT 'contract', -- contract | civil | external
+    user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE SET NULL,  -- helpdesk / AD account, if any
+    notes TEXT DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS assets (              -- task 47: IT equipment register
+    id INTEGER PRIMARY KEY,
+    inv_no TEXT NOT NULL UNIQUE COLLATE NOCASE,  -- IT-LT-0012
+    kind TEXT NOT NULL,
+    model TEXT DEFAULT '',
+    serial TEXT DEFAULT '',
+    hostname TEXT DEFAULT '',
+    os TEXT DEFAULT '',
+    purchase_date TEXT,
+    supplier TEXT DEFAULT '',
+    warranty_until TEXT,
+    price REAL,
+    condition TEXT NOT NULL DEFAULT 'new',       -- new | used | repair | scrapped
+    encryption TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    employee_id INTEGER REFERENCES employees(id),  -- who has it now
+    assigned_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS handovers (           -- task 47: one handover protocol (issue or return)
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,                          -- issue | return
+    employee_id INTEGER NOT NULL REFERENCES employees(id),
+    date TEXT NOT NULL,
+    by_id INTEGER REFERENCES users(id),
+    by_name TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    signed_file TEXT,                            -- scan of the signed protocol (stored name)
+    signed_name TEXT,
+    signed_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS handover_items (
+    handover_id INTEGER NOT NULL REFERENCES handovers(id),
+    asset_id INTEGER NOT NULL REFERENCES assets(id),
+    condition TEXT DEFAULT '',
+    PRIMARY KEY (handover_id, asset_id)
+);
+
 CREATE TABLE IF NOT EXISTS processed_mail (
     message_id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL
@@ -279,6 +341,13 @@ class Database:
             if "session_ver" not in cols:
                 # grows on sign-out, password or role change: every older session cookie stops working
                 c.execute("ALTER TABLE users ADD COLUMN session_ver INTEGER NOT NULL DEFAULT 0")
+            if "dossier_access" not in cols:
+                # task 47: IT staff allowed to see employee dossiers (administrators always are)
+                c.execute("ALTER TABLE users ADD COLUMN dossier_access INTEGER NOT NULL DEFAULT 0")
+            acols = {r["name"] for r in c.execute("PRAGMA table_info(audit_log)")}
+            if "employee_id" not in acols:  # task 47: dossier history
+                c.execute("ALTER TABLE audit_log ADD COLUMN employee_id INTEGER")
+            c.execute("CREATE INDEX IF NOT EXISTS ix_audit_employee ON audit_log(employee_id)")
             tcols = {r["name"] for r in c.execute("PRAGMA table_info(tickets)")}
             if "agent_token_hash" not in tcols:
                 # Secret of the Windows profile that submitted the ticket through the agent (task 23).

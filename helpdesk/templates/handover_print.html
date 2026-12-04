@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<title>{{ _("Протокол № {n}").format(n=ho.id) }} - {{ emp.name }}</title>
+<style>
+  body { font: 14px/1.5 "Segoe UI", Arial, sans-serif; color: #111; max-width: 780px; margin: 30px auto; padding: 0 24px; }
+  h1 { font-size: 18px; text-align: center; margin: 0 0 4px; letter-spacing: .5px; }
+  .sub { text-align: center; color: #555; margin-bottom: 22px; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; }
+  th, td { border: 1px solid #999; padding: 6px 8px; text-align: left; font-size: 13px; vertical-align: top; }
+  th { background: #f0f0f0; }
+  .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 50px; }
+  .sign div { border-top: 1px solid #333; padding-top: 6px; font-size: 13px; }
+  .bar { text-align: right; margin-bottom: 20px; }
+  .bar button { font: inherit; padding: 6px 14px; cursor: pointer; }
+  @media print { .bar { display: none; } body { margin: 0 auto; } }
+</style>
+</head>
+<body>
+<div class="bar"><a href="/dossiers/{{ emp.id }}#protocols">← {{ _("Към досието") }}</a> &nbsp; <button onclick="window.print()">🖨 {{ _("Печат") }}</button></div>
+<h1>{{ _("ПРИЕМО-ПРЕДАВАТЕЛЕН ПРОТОКОЛ") }} № {{ ho.id }}</h1>
+<div class="sub">{{ _("за зачисляване на ИТ техника") if ho.kind == 'issue' else _("за връщане на ИТ техника") }} · {{ ho.date|fmt_date }}</div>
+
+{% set it = ho.by_name ~ ' (' ~ _("ИТ отдел") ~ ')' %}
+{% set person = emp.name ~ ', ' ~ emp.emp_no ~ (', ' ~ emp.position if emp.position else '') ~ (', ' ~ emp.department if emp.department else '') %}
+<p>{{ _("Днес, {d}, долуподписаните:").format(d=ho.date|fmt_date) }}</p>
+<p><b>{{ _("Предал") }}:</b> {{ it if ho.kind == 'issue' else person }}<br>
+   <b>{{ _("Приел") }}:</b> {{ person if ho.kind == 'issue' else it }}</p>
+<p>{{ _("съставиха настоящия протокол за следната техника:") }}</p>
+<table>
+  <thead><tr><th>#</th><th>{{ _("Инвентарен №") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Марка / модел") }}</th><th>{{ _("Сериен номер") }}</th><th>{{ _("Състояние") }}</th></tr></thead>
+  <tbody>
+  {% for a in items %}
+  <tr><td>{{ loop.index }}</td><td>{{ a.inv_no }}</td><td>{{ _(ASSET_KINDS[a.kind][1]) }}</td>
+    <td>{{ a.model }}{% if a.hostname %}<br><small>{{ a.hostname }}</small>{% endif %}</td><td>{{ a.serial or '—' }}</td>
+    <td>{{ _(CONDITIONS.get(a.item_condition, a.item_condition)) }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if ho.notes %}<p><b>{{ _("Бележка") }}:</b> {{ ho.notes }}</p>{% endif %}
+{% if ho.kind == 'issue' %}
+<p>{{ _("Служителят приема техниката в посоченото състояние и се задължава да я ползва само за служебни цели, да я пази, да не я предоставя на трети лица и да я върне при напускане или при поискване. За загуба или повреда уведомява незабавно ИТ отдела.") }}</p>
+{% else %}
+<p>{{ _("ИТ отделът приема техниката в посоченото състояние.") }}</p>
+{% endif %}
+<div class="sign">
+  <div>{{ _("Предал") }}: ............................<br><small>{{ it if ho.kind == 'issue' else emp.name }}</small></div>
+  <div>{{ _("Приел") }}: ............................<br><small>{{ emp.name if ho.kind == 'issue' else it }}</small></div>
+</div>
+</body>
+</html>

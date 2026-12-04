@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+{% block title %}{{ emp.name or _("Нов служител") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<div class="small muted"><a href="/dossiers">← {{ _("Досиета") }}</a></div>
+<h1>{% if emp.id %}{{ emp.name }} <span class="small muted">{{ emp.emp_no }}</span>
+  <span class="badge {{ 'st-resolved' if emp.status == 'active' else 'st-waiting' if emp.status == 'leave' else 'st-closed' }}">{{ _(EMP_STATUS[emp.status]) }}</span>
+  {% else %}{{ _("Нов служител") }}{% endif %}</h1>
+<div class="row">
+{% if emp.id %}
+<div class="grow">
+  <div class="panel">
+    <dl class="kv">
+      <dt>{{ _("Длъжност") }}</dt><dd>{{ emp.position or '—' }}{% if emp.department %} · {{ emp.department }}{% endif %}</dd>
+      <dt>{{ _("Ръководител") }}</dt><dd>{% if emp.manager_id %}<a href="/dossiers/{{ emp.manager_id }}">{{ emp.manager_name }}</a>{% else %}—{% endif %}</dd>
+      <dt>{{ _("Контакти") }}</dt><dd>{{ emp.email or '—' }}{% if emp.phone %} · {{ emp.phone }}{% endif %}</dd>
+      <dt>{{ _("Месторабота") }}</dt><dd>{{ emp.location or '—' }}</dd>
+      <dt>{{ _("Акаунт") }}</dt><dd>{{ emp.account or emp.account_email or '—' }}</dd>
+      <dt>{{ _("Тип заетост") }}</dt><dd>{{ _(EMPLOYMENT[emp.employment]) }}</dd>
+      <dt>{{ _("Постъпване") }}</dt><dd>{{ emp.start_date|fmt_date }}{% if emp.end_date %} · {{ _("Напускане") }}: {{ emp.end_date|fmt_date }}{% endif %}</dd>
+    </dl>
+  </div>
+
+  <div class="panel">
+    <h2>{{ _("Зачислена техника") }} ({{ assets|length }})</h2>
+    {% if emp.status == 'left' and assets %}<div class="warnbox">⚠ {{ _("Служителят е напуснал, но още има зачислена техника - върнете я с протокол.") }}</div>{% endif %}
+    {% if assets %}
+    <form method="post" action="/dossiers/{{ emp.id }}/return">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <table>
+        <thead><tr><th></th><th>{{ _("Инвентарен №") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Марка / модел") }}</th><th>{{ _("Сериен номер") }}</th><th>{{ _("От дата") }}</th><th>{{ _("Състояние при връщане") }}</th></tr></thead>
+        <tbody>
+        {% for a in assets %}
+        <tr>
+          <td><input type="checkbox" name="asset" value="{{ a.id }}"></td>
+          <td><a href="/assets/{{ a.id }}">{{ a.inv_no }}</a></td>
+          <td>{{ _(ASSET_KINDS[a.kind][1]) }}</td>
+          <td>{{ a.model }}{% if a.hostname %}<div class="small muted">{{ a.hostname }}</div>{% endif %}</td>
+          <td class="small">{{ a.serial or '—' }}</td>
+          <td class="small">{{ a.assigned_at|fmt_date }}</td>
+          <td><select name="cond_{{ a.id }}" style="width:auto">{% for k, l in CONDITIONS.items() if k != 'new' %}<option value="{{ k }}" {{ 'selected' if k == 'used' }}>{{ _(l) }}</option>{% endfor %}</select></td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-top:10px">
+        <div><label>{{ _("Дата") }}</label><input type="date" name="date" style="width:auto"></div>
+        <div style="flex:1;min-width:200px"><label>{{ _("Бележка") }}</label><input type="text" name="notes" maxlength="500"></div>
+        <button class="btn sec">↩ {{ _("Върни избраната") }}</button>
+      </div>
+    </form>
+    {% else %}<p class="muted small">{{ _("Няма зачислена техника.") }}</p>{% endif %}
+  </div>
+
+  {% if emp.status != 'left' %}
+  <div class="panel">
+    <h2>{{ _("Зачисли техника") }}</h2>
+    {% if free %}
+    <form method="post" action="/dossiers/{{ emp.id }}/issue">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="chk">
+        {% for a in free %}<label><input type="checkbox" name="asset" value="{{ a.id }}"> <b>{{ a.inv_no }}</b> · {{ _(ASSET_KINDS[a.kind][1]) }}{% if a.model %} · {{ a.model }}{% endif %}{% if a.condition != 'new' %} <span class="muted small">({{ _(CONDITIONS[a.condition]) }})</span>{% endif %}</label>{% endfor %}
+      </div>
+      <div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-top:10px">
+        <div><label>{{ _("Дата") }}</label><input type="date" name="date" style="width:auto"></div>
+        <div style="flex:1;min-width:200px"><label>{{ _("Бележка") }}</label><input type="text" name="notes" maxlength="500"></div>
+        <button class="btn">{{ _("Зачисли и направи протокол") }}</button>
+      </div>
+    </form>
+    {% else %}<p class="muted small">{{ _("Няма свободна техника.") }} <a href="/assets/new">{{ _("Добавете в регистъра") }}</a></p>{% endif %}
+  </div>
+  {% endif %}
+
+  <div class="panel" id="protocols">
+    <h2>{{ _("Приемо-предавателни протоколи") }}</h2>
+    {% if handovers %}
+    <table>
+      <thead><tr><th>№</th><th>{{ _("Дата") }}</th><th>{{ _("Вид") }}</th><th>{{ _("Техника") }}</th><th>{{ _("Подписан") }}</th></tr></thead>
+      <tbody>
+      {% for ho in handovers %}
+      <tr>
+        <td><a href="/handovers/{{ ho.id }}" target="_blank">{{ ho.id }}</a></td>
+        <td class="small">{{ ho.date|fmt_date }}<div class="muted">{{ ho.by_name }}</div></td>
+        <td>{{ _("Зачисляване") if ho.kind == 'issue' else _("Връщане") }}</td>
+        <td class="small">{% for a in ho['items'] %}<a href="/assets/{{ a.id }}">{{ a.inv_no }}</a>{{ ', ' if not loop.last }}{% endfor %}</td>
+        <td class="small">
+          {% if ho.signed_file %}<a href="/handovers/{{ ho.id }}/signed">✓ {{ ho.signed_name }}</a>{% else %}<span style="color:var(--warn)">{{ _("няма скан") }}</span>{% endif %}
+          <form method="post" action="/handovers/{{ ho.id }}/signed" enctype="multipart/form-data" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png" required style="max-width:100%;font-size:12px">
+            <button class="btn small sec">{{ _("Качи") }}</button>
+          </form>
+          <a class="small" href="/handovers/{{ ho.id }}" target="_blank">🖨 {{ _("Протокол за печат") }}</a>
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted small">{{ _("Още няма протоколи.") }}</p>{% endif %}
+  </div>
+
+  <div class="panel">
+    <h2>{{ _("История на досието") }}</h2>
+    {% if history %}
+    <ul class="timeline">
+      {% for e in history %}<li>{{ fmt_dt(e.ts) }} · <b>{{ e.actor_name }}</b> · {{ _(AUDIT_ACTIONS.get(e.action, e.action)) }}{% if e.details %} · <span class="small">{{ e.details }}</span>{% endif %}</li>{% endfor %}
+    </ul>
+    {% else %}<p class="muted small">{{ _("Няма записи.") }}</p>{% endif %}
+  </div>
+</div>
+{% endif %}
+
+<div class="{{ 'side' if emp.id else 'grow' }} panel" style="{{ 'width:400px' if emp.id else 'max-width:720px' }}">
+  <h2>{{ _("Данни на служителя") }}</h2>
+  <form method="post" action="/dossiers/save">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="id" value="{{ emp.id or '' }}">
+    <div class="grid2" style="grid-template-columns:1fr 2fr">
+      <div><label>{{ _("Служебен №") }}</label><input type="text" name="emp_no" value="{{ emp.emp_no }}" maxlength="40"></div>
+      <div><label>{{ _("Име, презиме, фамилия") }} *</label><input type="text" name="name" value="{{ emp.name }}" required maxlength="200"></div>
+    </div>
+    <div class="grid2">
+      <div><label>{{ _("Длъжност") }}</label><input type="text" name="position" value="{{ emp.position }}"></div>
+      <div><label>{{ _("Отдел") }}</label><input type="text" name="department" value="{{ emp.department }}" list="deps"></div>
+    </div>
+    <datalist id="deps">{% for dep in departments %}<option value="{{ dep }}">{% endfor %}</datalist>
+    <label>{{ _("Пряк ръководител") }}</label>
+    <select name="manager_id"><option value="">—</option>{% for m in managers %}<option value="{{ m.id }}" {{ 'selected' if m.id == emp.manager_id }}>{{ m.name }}{{ ' · ' ~ m.department if m.department }}</option>{% endfor %}</select>
+    <label>{{ _("Месторабота / стая") }}</label><input type="text" name="location" value="{{ emp.location }}">
+    <div class="grid2">
+      <div><label>{{ _("Служебен имейл") }}</label><input type="email" name="email" value="{{ emp.email }}"></div>
+      <div><label>{{ _("Телефон / вътрешен") }}</label><input type="text" name="phone" value="{{ emp.phone }}"></div>
+    </div>
+    <label>{{ _("Акаунт в Helpdesk / AD") }}</label>
+    <select name="user_id"><option value="">—</option>{% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if a.id == emp.user_id }}>{{ a.name }}{{ ' · ' ~ (a.username or a.email) if (a.username or a.email) }}</option>{% endfor %}</select>
+    <div class="grid2">
+      <div><label>{{ _("Дата на постъпване") }}</label><input type="date" name="start_date" value="{{ emp.start_date or '' }}"></div>
+      <div><label>{{ _("Дата на напускане") }}</label><input type="date" name="end_date" value="{{ emp.end_date or '' }}"></div>
+    </div>
+    <div class="grid2">
+      <div><label>{{ _("Статус") }}</label><select name="status">{% for k, l in EMP_STATUS.items() %}<option value="{{ k }}" {{ 'selected' if k == emp.status }}>{{ _(l) }}</option>{% endfor %}</select></div>
+      <div><label>{{ _("Тип заетост") }}</label><select name="employment">{% for k, l in EMPLOYMENT.items() %}<option value="{{ k }}" {{ 'selected' if k == emp.employment }}>{{ _(l) }}</option>{% endfor %}</select></div>
+    </div>
+    <label>{{ _("Бележки") }}</label><textarea name="notes" style="min-height:70px">{{ emp.notes }}</textarea>
+    <p class="small muted">{{ _("Само данни, нужни за ИТ. ЕГН, адрес и заплата остават в системата на ЧР/ТРЗ.") }}</p>
+    <p><button class="btn">{{ _("Запази") }}</button></p>
+  </form>
+  {% if can_delete %}
+  <form method="post" action="/dossiers/{{ emp.id }}/delete" onsubmit="return confirm('{{ _('Да се изтрие ли досието?') }}')">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small sec">{{ _("Изтрий досието") }}</button>
+  </form>
+  {% endif %}
+</div>
+</div>
+{% endblock %}

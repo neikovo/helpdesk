@@ -1,0 +1,6 @@
+{% set p = request.url.path %}
+<div class="tabs">
+  <a href="/dossiers" class="{{ 'on' if p.startswith('/dossiers') }}">{{ _("Служители") }}</a>
+  <a href="/assets" class="{{ 'on' if p.startswith('/assets') }}">{{ _("Техника") }}</a>
+  <a href="/dossiers?export=xlsx">⤓ Excel</a>
+</div>

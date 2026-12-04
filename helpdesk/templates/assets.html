@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Техника") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center">
+  <h1>{{ _("Регистър на техниката") }}</h1>
+  <a class="btn" href="/assets/new">+ {{ _("Добави техника") }}</a>
+</div>
+{% include "_dossier_tabs.html" %}
+<div class="kpis" style="grid-template-columns:repeat(4, minmax(140px, 200px))">
+  <div class="kpi"><div class="l">{{ _("Общо") }}</div><div class="v">{{ counts.n or 0 }}</div></div>
+  <div class="kpi"><div class="l">{{ _("Зачислени") }}</div><div class="v">{{ counts.given or 0 }}</div></div>
+  <div class="kpi"><div class="l">{{ _("Свободни") }}</div><div class="v" style="color:var(--ok)">{{ counts.free or 0 }}</div></div>
+  <div class="kpi"><div class="l">{{ _("В ремонт") }}</div><div class="v muted">{{ counts.repair or 0 }}</div></div>
+</div>
+<form class="filters" method="get">
+  <input type="search" name="q" value="{{ f.q }}" placeholder="{{ _('инв. №, модел, сериен №, hostname, служител') }}" style="min-width:280px">
+  <select name="kind" onchange="this.form.submit()"><option value="">{{ _("всички типове") }}</option>
+    {% for k, v in ASSET_KINDS.items() %}<option value="{{ k }}" {{ 'selected' if k == f.kind }}>{{ _(v[1]) }}</option>{% endfor %}</select>
+  <select name="condition" onchange="this.form.submit()"><option value="">{{ _("всяко състояние") }}</option>
+    {% for k, l in CONDITIONS.items() %}<option value="{{ k }}" {{ 'selected' if k == f.condition }}>{{ _(l) }}</option>{% endfor %}</select>
+  <select name="holder" onchange="this.form.submit()"><option value="">{{ _("зачислени и свободни") }}</option>
+    <option value="assigned" {{ 'selected' if f.holder == 'assigned' }}>{{ _("само зачислени") }}</option>
+    <option value="free" {{ 'selected' if f.holder == 'free' }}>{{ _("само свободни") }}</option></select>
+  <button class="btn sec">{{ _("Търси") }}</button>
+</form>
+<div class="panel" style="padding:0">
+{% if assets %}
+<table>
+  <thead><tr><th>{{ _("Инвентарен №") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Марка / модел") }}</th><th>{{ _("Сериен номер") }}</th>
+    <th>{{ _("Зачислено на") }}</th><th>{{ _("Гаранция до") }}</th><th>{{ _("Състояние") }}</th></tr></thead>
+  <tbody>
+  {% for a in assets %}
+  <tr class="{{ 'muted' if a.condition == 'scrapped' }}">
+    <td><a href="/assets/{{ a.id }}"><b>{{ a.inv_no }}</b></a></td>
+    <td>{{ _(ASSET_KINDS[a.kind][1]) }}</td>
+    <td>{{ a.model }}{% if a.hostname %}<div class="small muted">{{ a.hostname }}{% if a.device %} · {{ _("агент") }}: {{ a.device.last_user or '—' }}{% endif %}</div>{% endif %}</td>
+    <td class="small">{{ a.serial or '—' }}</td>
+    <td>{% if a.employee_id %}<a href="/dossiers/{{ a.employee_id }}">{{ a.employee_name }}</a><div class="small muted">{{ _("от {d}").format(d=a.assigned_at|fmt_date) }}</div>{% else %}<span class="muted">—</span>{% endif %}
+      {% if a.mismatch %}<div class="small" style="color:var(--warn)" title="{{ _('Агентът вижда друг потребител на този компютър') }}">⚠ {{ _("влиза {u}").format(u=a.device.last_user) }}</div>{% endif %}</td>
+    <td class="small">{{ a.warranty_until|fmt_date }}</td>
+    <td><span class="badge {{ 'st-resolved' if a.condition == 'new' else 'st-open' if a.condition == 'used' else 'st-in_progress' if a.condition == 'repair' else 'st-closed' }}">{{ _(CONDITIONS[a.condition]) }}</span></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">{{ _("Няма техника по тези условия.") }} <a href="/assets/new">{{ _("Добави техника") }}</a></div>
+{% endif %}
+</div>
+{% endblock %}

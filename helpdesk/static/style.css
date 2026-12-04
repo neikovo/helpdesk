@@ -34,7 +34,7 @@ h2 { font-size: 16px; margin: 0 0 12px; }
 .flash { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; background: #e6f4ec; color: var(--ok); border: 1px solid #b9e0c9; }
 .flash.error { background: #fbeceb; color: var(--bad); border-color: #f0c4c0; }
 label { display: block; font-weight: 600; margin: 10px 0 4px; font-size: 13px; }
-input[type=text], input[type=email], input[type=password], input[type=search], input[type=tel], select, textarea {
+input[type=text], input[type=email], input[type=password], input[type=search], input[type=tel], input[type=date], select, textarea {
   width: 100%; padding: 8px 10px; border: 1px solid #cfd6e0; border-radius: 7px; font: inherit; background: #fff; }
 textarea { min-height: 110px; resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: 2px solid #bcd2f5; border-color: var(--brand); }
@@ -133,6 +133,9 @@ pre.info { background: #f6f8fa; border: 1px solid var(--line); border-radius: 6p
   a { color: inherit; text-decoration: none; }
   .kpis { grid-template-columns: repeat(4, 1fr); }
 }
+.chk { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 14px; max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; }
+.chk label { font-weight: 400; margin: 2px 0; }
+.warnbox { background: #fff6e5; border: 1px solid #f0d49a; color: #8a5a00; border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 13px; }
 /* task 30: phones */
 @media (max-width: 760px) {
   header.top { height: auto; flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px; }

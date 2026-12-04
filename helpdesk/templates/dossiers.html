@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Досиета") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center">
+  <h1>{{ _("Електронни досиета") }}</h1>
+  <a class="btn" href="/dossiers/new">+ {{ _("Нов служител") }}</a>
+</div>
+{% include "_dossier_tabs.html" %}
+<form class="filters" method="get">
+  <input type="search" name="q" value="{{ f.q }}" placeholder="{{ _('име, №, имейл, длъжност, акаунт') }}" style="min-width:260px">
+  <select name="department" onchange="this.form.submit()"><option value="">{{ _("всички отдели") }}</option>
+    {% for dep in departments %}<option {{ 'selected' if dep == f.department }}>{{ dep }}</option>{% endfor %}</select>
+  <select name="status" onchange="this.form.submit()"><option value="">{{ _("всички статуси") }}</option>
+    {% for k, l in EMP_STATUS.items() %}<option value="{{ k }}" {{ 'selected' if k == f.status }}>{{ _(l) }}</option>{% endfor %}</select>
+  <button class="btn sec">{{ _("Търси") }}</button>
+  <span class="small muted">{{ _("{n} служители").format(n=employees|length) }}</span>
+</form>
+<div class="panel" style="padding:0">
+{% if employees %}
+<table>
+  <thead><tr><th>№</th><th>{{ _("Служител") }}</th><th>{{ _("Отдел") }}</th><th>{{ _("Ръководител") }}</th>
+    <th>{{ _("Акаунт") }}</th><th>{{ _("Техника") }}</th><th>{{ _("Статус") }}</th></tr></thead>
+  <tbody>
+  {% for e in employees %}
+  <tr class="{{ 'muted' if e.status == 'left' }}">
+    <td class="small"><a href="/dossiers/{{ e.id }}">{{ e.emp_no }}</a></td>
+    <td><a href="/dossiers/{{ e.id }}"><b>{{ e.name }}</b></a><div class="small muted">{{ e.position }}</div></td>
+    <td>{{ e.department }}<div class="small muted">{{ e.location }}</div></td>
+    <td class="small">{{ e.manager_name or '—' }}</td>
+    <td class="small">{{ e.account or '—' }}</td>
+    <td>{{ e.asset_n or '—' }}{% if e.status == 'left' and e.asset_n %} <span title="{{ _('Напуснал, но още има зачислена техника') }}" style="color:var(--bad)">⚠</span>{% endif %}</td>
+    <td><span class="badge {{ 'st-resolved' if e.status == 'active' else 'st-waiting' if e.status == 'leave' else 'st-closed' }}">{{ _(EMP_STATUS[e.status]) }}</span></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">{{ _("Още няма досиета.") }} <a href="/dossiers/new">{{ _("Създайте първото") }}</a></div>
+{% endif %}
+</div>
+{% endblock %}

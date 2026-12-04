@@ -115,6 +115,64 @@ def dashboard_workbook(cfg, d: dict, lang: str, tech=None, requester=None) -> Wo
     return wb
 
 
+def _day(value):
+    """'YYYY-MM-DD' -> date for Excel."""
+    from datetime import date
+    try:
+        return date.fromisoformat(value) if value else None
+    except ValueError:
+        return None
+
+
+def dossier_workbook(db, lang: str) -> Workbook:
+    """Task 47: employees, equipment and handover protocols - three sheets."""
+    from .dossier import ASSET_KINDS, CONDITIONS, EMP_STATUS, EMPLOYMENT
+    _ = gettext(lang)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = _("Служители")[:31]
+    emps = db.all("SELECT e.*, m.name AS manager_name, u.username AS account,"
+                  " (SELECT GROUP_CONCAT(inv_no, ', ') FROM assets a WHERE a.employee_id=e.id) AS inv"
+                  " FROM employees e LEFT JOIN employees m ON m.id=e.manager_id LEFT JOIN users u ON u.id=e.user_id"
+                  " ORDER BY e.emp_no")
+    _sheet(ws, [_("Служебен №"), _("Име"), _("Длъжност"), _("Отдел"), _("Ръководител"), _("Месторабота"),
+                _("Имейл"), _("Телефон"), _("Акаунт"), _("Постъпване"), _("Напускане"), _("Статус"),
+                _("Тип заетост"), _("Зачислена техника")],
+           [[e["emp_no"], e["name"], e["position"], e["department"], e["manager_name"] or "", e["location"],
+             e["email"], e["phone"], e["account"] or "", _day(e["start_date"]), _day(e["end_date"]),
+             _(EMP_STATUS.get(e["status"], e["status"])), _(EMPLOYMENT.get(e["employment"], e["employment"])),
+             e["inv"] or ""] for e in emps],
+           [12, 26, 20, 16, 22, 22, 26, 16, 14, 12, 12, 12, 18, 30])
+    ws = wb.create_sheet(_("Техника")[:31])
+    assets = db.all("SELECT a.*, e.name AS employee_name, e.emp_no FROM assets a"
+                    " LEFT JOIN employees e ON e.id=a.employee_id ORDER BY a.inv_no")
+    _sheet(ws, [_("Инвентарен №"), _("Тип"), _("Марка / модел"), _("Сериен номер"), _("Име в мрежата"),
+                _("Операционна система"), _("Дата на покупка"), _("Доставчик"), _("Гаранция до"), _("Цена"),
+                _("Състояние"), _("Криптиране на диска"), _("Зачислено на"), _("От дата")],
+           [[a["inv_no"], _(ASSET_KINDS[a["kind"]][1]) if a["kind"] in ASSET_KINDS else a["kind"], a["model"],
+             a["serial"], a["hostname"], a["os"], _day(a["purchase_date"]), a["supplier"], _day(a["warranty_until"]),
+             a["price"], _(CONDITIONS.get(a["condition"], a["condition"])), a["encryption"],
+             f"{a['emp_no']} {a['employee_name']}" if a["employee_name"] else "", _day(a["assigned_at"])]
+            for a in assets],
+           [14, 18, 24, 16, 16, 18, 12, 18, 12, 10, 12, 16, 28, 12])
+    ws = wb.create_sheet(_("Протоколи")[:31])
+    hos = db.all("SELECT h.*, e.emp_no, e.name AS employee_name,"
+                 " (SELECT GROUP_CONCAT(a.inv_no, ', ') FROM handover_items i JOIN assets a ON a.id=i.asset_id"
+                 "  WHERE i.handover_id=h.id) AS inv FROM handovers h JOIN employees e ON e.id=h.employee_id"
+                 " ORDER BY h.id")
+    _sheet(ws, ["№", _("Дата"), _("Вид"), _("Служител"), _("Техника"), _("ИТ"), _("Подписан")],
+           [[h["id"], _day(h["date"]), _("Зачисляване") if h["kind"] == "issue" else _("Връщане"),
+             f"{h['emp_no']} {h['employee_name']}", h["inv"] or "", h["by_name"],
+             _("да") if h["signed_file"] else _("не")] for h in hos],
+           [8, 12, 14, 28, 40, 22, 10])
+    for sheet in wb.worksheets:
+        for row in sheet.iter_rows(min_row=2):
+            for cell in row:
+                if cell.value.__class__.__name__ == "date":
+                    cell.number_format = "dd.mm.yyyy"
+    return wb
+
+
 def to_bytes(wb: Workbook) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)

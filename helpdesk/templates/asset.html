@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}{{ a.inv_no or _("Нова техника") }} - {{ _("ИТ Helpdesk") }}{% endblock %}
+{% block content %}
+<div class="small muted"><a href="/assets">← {{ _("Техника") }}</a></div>
+<h1>{% if a.id %}{{ a.inv_no }} <span class="small muted">{{ _(ASSET_KINDS[a.kind][1]) }}{{ ' · ' ~ a.model if a.model }}</span>{% else %}{{ _("Нова техника") }}{% endif %}</h1>
+<div class="row">
+{% if a.id %}
+<div class="grow">
+  <div class="panel">
+    <dl class="kv">
+      <dt>{{ _("Зачислено на") }}</dt><dd>{% if a.employee_id %}<a href="/dossiers/{{ a.employee_id }}">{{ a.emp_no }} {{ a.employee_name }}</a> · {{ _("от {d}").format(d=a.assigned_at|fmt_date) }}{% else %}{{ _("свободна") }}{% endif %}</dd>
+      <dt>{{ _("Състояние") }}</dt><dd>{{ _(CONDITIONS[a.condition]) }}</dd>
+      <dt>{{ _("Гаранция до") }}</dt><dd>{{ a.warranty_until|fmt_date }}</dd>
+    </dl>
+    {% if device %}
+    <h2 style="margin-top:14px">{{ _("Според агента") }}</h2>
+    <dl class="kv">
+      <dt>{{ _("Компютър") }}</dt><dd>{{ device.hostname }} · {{ device.ip or '—' }}</dd>
+      <dt>{{ _("Последен потребител") }}</dt><dd>{{ device.last_user or '—' }}</dd>
+      <dt>{{ _("Последно видян") }}</dt><dd>{{ fmt_dt(device.last_seen_at) }}</dd>
+      <dt>{{ _("ОС") }}</dt><dd>{{ device.os or '—' }}</dd>
+    </dl>
+    {% if mismatch %}<div class="warnbox">⚠ {{ _("Компютърът е зачислен на {n}, но на него влиза {u}.").format(n=a.employee_name, u=device.last_user) }}</div>{% endif %}
+    {% elif a.kind in ('laptop', 'desktop', 'tablet') %}
+    <p class="small muted">{{ _("Агентът не е открил компютър с този сериен номер или име в мрежата.") }}</p>
+    {% endif %}
+  </div>
+  <div class="panel">
+    <h2>{{ _("Движение (протоколи)") }}</h2>
+    {% if moves %}
+    <ul class="timeline">
+      {% for m in moves %}<li>{{ m.date|fmt_date }} · <b>{{ _("Зачислена на") if m.kind == 'issue' else _("Върната от") }}</b> <a href="/dossiers/{{ m.employee_id }}">{{ m.employee_name }}</a>
+        · <a href="/handovers/{{ m.id }}" target="_blank">{{ _("протокол № {n}").format(n=m.id) }}</a>{% if m.signed_file %} ✓{% endif %}
+        · {{ _(CONDITIONS.get(m.item_condition, m.item_condition)) }} · {{ m.by_name }}</li>{% endfor %}
+    </ul>
+    {% else %}<p class="muted small">{{ _("Още не е зачислявана.") }}</p>{% endif %}
+  </div>
+  <div class="panel">
+    <h2>{{ _("Промени в записа") }}</h2>
+    {% if history %}
+    <ul class="timeline">
+      {% for e in history %}<li>{{ fmt_dt(e.ts) }} · <b>{{ e.actor_name }}</b> · {{ e.details }}</li>{% endfor %}
+    </ul>
+    {% else %}<p class="muted small">{{ _("Няма записи.") }}</p>{% endif %}
+  </div>
+</div>
+{% endif %}
+
+<div class="{{ 'side' if a.id else 'grow' }} panel" style="{{ 'width:420px' if a.id else 'max-width:720px' }}">
+  <h2>{{ _("Данни") }}</h2>
+  <form method="post" action="/assets/save">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="id" value="{{ a.id or '' }}">
+    <div class="grid2">
+      <div><label>{{ _("Тип") }}</label><select name="kind">{% for k, v in ASSET_KINDS.items() %}<option value="{{ k }}" {{ 'selected' if k == a.kind }}>{{ _(v[1]) }}</option>{% endfor %}</select></div>
+      <div><label>{{ _("Инвентарен №") }}</label><input type="text" name="inv_no" value="{{ a.inv_no }}" maxlength="40" placeholder="{{ _('автоматично') }}"></div>
+    </div>
+    <label>{{ _("Марка / модел") }}</label><input type="text" name="model" value="{{ a.model }}" placeholder="Dell Latitude 5450">
+    <div class="grid2">
+      <div><label>{{ _("Сериен номер") }}</label><input type="text" name="serial" value="{{ a.serial }}"></div>
+      <div><label>{{ _("Име в мрежата") }}</label><input type="text" name="hostname" value="{{ a.hostname }}" placeholder="FIN-LT-0012"></div>
+    </div>
+    <div class="grid2">
+      <div><label>{{ _("Операционна система") }}</label><input type="text" name="os" value="{{ a.os }}"></div>
+      <div><label>{{ _("Криптиране на диска") }}</label><input type="text" name="encryption" value="{{ a.encryption }}" placeholder="{{ _('BitLocker, ключът е в AD') }}"></div>
+    </div>
+    <div class="grid2">
+      <div><label>{{ _("Дата на покупка") }}</label><input type="date" name="purchase_date" value="{{ a.purchase_date or '' }}"></div>
+      <div><label>{{ _("Гаранция до") }}</label><input type="date" name="warranty_until" value="{{ a.warranty_until or '' }}"></div>
+    </div>
+    <div class="grid2">
+      <div><label>{{ _("Доставчик") }}</label><input type="text" name="supplier" value="{{ a.supplier }}"></div>
+      <div><label>{{ _("Цена") }} (€)</label><input type="text" name="price" value="{{ '%.2f'|format(a.price) if a.price is not none else '' }}" inputmode="decimal"></div>
+    </div>
+    <label>{{ _("Състояние") }}</label>
+    <select name="condition">{% for k, l in CONDITIONS.items() %}<option value="{{ k }}" {{ 'selected' if k == a.condition }}>{{ _(l) }}</option>{% endfor %}</select>
+    <label>{{ _("Бележки") }}</label><textarea name="notes" style="min-height:70px">{{ a.notes }}</textarea>
+    {% if a.employee_id %}<p class="small muted">{{ _("Зачисляването и връщането стават от досието на служителя, с протокол.") }}</p>{% endif %}
+    <p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn">{{ _("Запази") }}</button>
+      {% if not a.id %}<button class="btn sec" name="again" value="1">{{ _("Запази и добави още") }}</button>{% endif %}</p>
+  </form>
+  {% if a.id and not moves and not a.employee_id %}
+  <form method="post" action="/assets/{{ a.id }}/delete" onsubmit="return confirm('{{ _('Да се изтрие ли записът?') }}')">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small sec">{{ _("Изтрий записа") }}</button>
+  </form>
+  {% endif %}
+</div>
+</div>
+{% endblock %}

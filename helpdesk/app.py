@@ -15,7 +15,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import exports
+from types import SimpleNamespace
+
+from . import dossier_web, exports
 from .audit import ACTIONS as AUDIT_ACTIONS
 from .audit import AuditLog
 from .attachments import _defender as defender_path
@@ -23,6 +25,7 @@ from .auth import AuthService
 from .backup import BackupError, BackupService
 from .config import Config, load_config
 from .db import Database, iso, now, parse
+from .dossier import ASSET_KINDS, CONDITIONS, EMP_STATUS, EMPLOYMENT, DossierService
 from .i18n import LANGS, N_, category_label, fmt_hours, gettext, human_span, norm_lang, sla_name
 from .kb import KnowledgeBase
 from .mail_intake import MailIntake
@@ -70,6 +73,7 @@ class Services:
         self.monitors = MonitorService(cfg, self.db, self.tickets)
         self.audit = AuditLog(self.db)
         self.kb = KnowledgeBase(self.db)
+        self.dossier = DossierService(cfg, self.db)
 
 
 class Redirect(Exception):
@@ -155,8 +159,10 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         EVENT_LABELS=EVENT_LABELS, USER_SOURCES=USER_SOURCES, MON_STATUS=MON_STATUS, LEVELS=LEVELS,
         # changes with every update of the stylesheet, so browsers never keep an old copy
         static_v=int((HERE / "static" / "style.css").stat().st_mtime), LANGS=LANGS, cfg=cfg, fmt_dt=fmt_dt,
-        is_staff=is_staff,
+        is_staff=is_staff, can_dossiers=dossier_web.can_dossiers,
+        EMP_STATUS=EMP_STATUS, EMPLOYMENT=EMPLOYMENT, ASSET_KINDS=ASSET_KINDS, CONDITIONS=CONDITIONS, AUDIT_ACTIONS=AUDIT_ACTIONS,
     )
+    templates.env.filters["fmt_date"] = lambda v: (f"{v[8:10]}.{v[5:7]}.{v[0:4]}" if v and len(v) >= 10 else "-")
     templates.env.filters["fromjson"] = lambda v: json.loads(v) if v else {}
 
     def lang_of(request: Request) -> str:
@@ -280,8 +286,9 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         # uvicorn already applies X-Forwarded-For from trusted proxies (proxy_headers=True)
         return request.client.host if request.client else "?"
 
-    def audit(request: Request, actor, action: str, target: str = "", details: str = "") -> None:
-        s.audit.add(actor, action, target, details, client_ip(request))
+    def audit(request: Request, actor, action: str, target: str = "", details: str = "",
+              employee_id: int | None = None) -> None:
+        s.audit.add(actor, action, target, details, client_ip(request), employee_id=employee_id)
 
     def tickets_workbook(rows, lang):
         return exports.tickets_workbook(cfg, rows, lang)
@@ -768,7 +775,7 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
 
     @app.post("/admin/users/{user_id}")
     def admin_user_update(request: Request, user_id: int, role: str = Form(...), active: str = Form(""),
-                          password: str = Form(""), level: str = Form(""),
+                          password: str = Form(""), level: str = Form(""), dossier: str = Form(""),
                           csrf_t: str = Form(None, alias="csrf")):
         me = require_admin(request)
         csrf(request, csrf_t)
@@ -780,9 +787,11 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
             s.db.run("UPDATE users SET role=?, active=? WHERE id=?", (role, 1 if active else 0, user_id))
         if level.isdigit() and int(level) in LEVELS:
             s.db.run("UPDATE users SET level=? WHERE id=?", (int(level), user_id))
+        s.db.run("UPDATE users SET dossier_access=? WHERE id=?", (1 if dossier and role == "agent" else 0, user_id))
         after = s.db.one("SELECT * FROM users WHERE id=?", (user_id,))
         if before and after:
-            diff = [f"{k}: {before[k]} → {after[k]}" for k in ("role", "active", "level") if before[k] != after[k]]
+            diff = [f"{k}: {before[k]} → {after[k]}" for k in ("role", "active", "level", "dossier_access")
+                    if before[k] != after[k]]
             if diff:
                 s.auth.end_sessions(user_id)  # new rights apply at the next sign-in, old cookies stop
                 audit(request, me, "user_update", target=f"{after['name']} <{after['email'] or after['username']}>",
@@ -1422,6 +1431,12 @@ def create_app(cfg: Config | None = None, start_workers: bool = True) -> FastAPI
         audit(request, require_admin(request), "system_delete", target=m["name"], details=m["target"])
         flash_t(request, "Изтрита: {name}", name=m["name"])
         return RedirectResponse("/systems", 303)
+
+    # ---- employee dossier (task 47) - pages in dossier_web.py --------------------------------
+
+    dossier_web.register(app, s, SimpleNamespace(
+        render=render, require_user=require_user, csrf=csrf, flash=flash, flash_t=flash_t, audit=audit, T=T,
+        lang_of=lang_of, xlsx_response=xlsx_response))
 
     # ---- desktop agent API -----------------------------------------------------------------
 
